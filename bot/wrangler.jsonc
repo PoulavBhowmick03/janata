@@ -1,0 +1,27 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "janata-bot",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-01",
+  // KV for each person's 18+ answer and the OTC-only stock list. No id: Wrangler
+  // creates the namespace on first deploy (automatic provisioning).
+  "kv_namespaces": [{ "binding": "STATE" }],
+  // Refresh the OTC stock from the website's catalogue.json every 30 minutes.
+  "triggers": { "crons": ["*/30 * * * *"] },
+  "observability": { "enabled": true },
+  "vars": {
+    "CATALOGUE_URL": "https://raw.githubusercontent.com/PoulavBhowmick03/janata/main/catalogue.json",
+    "SHOP_NAME": "Janata Pharmacy",
+    "SHOP_PLACE": "Sonarpur Bazar, Kolkata",
+    "SHOP_ADDRESS": "",
+    "SHOP_PHONE": "",
+    "SHOP_HOURS": "",
+    "GRAPH_VERSION": "v23.0"
+  }
+  // Secrets, added in the dashboard (Settings > Variables and Secrets):
+  //   WHATSAPP_TOKEN   system user token from Meta Business Settings
+  //   APP_SECRET       Meta app > App settings > Basic > App secret
+  //   VERIFY_TOKEN     any long random string, also pasted into Meta's webhook setup
+  //   PHONE_NUMBER_ID  optional: only answer messages to this number
+  //   ANTHROPIC_API_KEY optional: lets the bot read Bengali/Hindi script messages
+}
