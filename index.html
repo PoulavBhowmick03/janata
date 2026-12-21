@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Janata Pharmacy | Check if a medicine is in stock</title>
+<meta name="description" content="Search Janata Pharmacy's shelves before you visit. See whether a medicine is in stock.">
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --bg: #f6f4ef; --card: #ffffff; --ink: #1d2733; --muted: #596273;
+    --line: #e3dfd4; --green: #0f6b3f; --green-bg: #e1f2e8; --green-ink: #0a5632;
+    --grey-bg: #eceff1; --grey-ink: #46505e; --focus: #1b5fd1;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  }
+  .wrap { max-width: 680px; margin: 0 auto; padding: 28px 16px 48px; }
+  .shop { display: flex; align-items: center; gap: 10px; margin-bottom: 22px; }
+  .mark {
+    width: 34px; height: 34px; border-radius: 9px; background: var(--green); color: #fff;
+    display: grid; place-items: center; flex: none;
+  }
+  .shop b { display: block; font-size: 15px; letter-spacing: .06em; text-transform: uppercase; }
+  .shop span { display: block; font-size: 13px; color: var(--muted); }
+  h1 { font-size: 28px; line-height: 1.15; margin: 0 0 6px; letter-spacing: -.01em; }
+  .lead { margin: 0 0 18px; color: var(--muted); }
+  .box { position: relative; }
+  .box svg.glass { position: absolute; left: 14px; top: 50%; translate: 0 -50%; color: var(--muted); pointer-events: none; }
+  input[type=search] {
+    width: 100%; height: 54px; padding: 0 46px 0 46px; font-size: 18px; color: var(--ink);
+    background: var(--card); border: 2px solid var(--line); border-radius: 14px;
+    -webkit-appearance: none; appearance: none;
+  }
+  input[type=search]::-webkit-search-cancel-button { -webkit-appearance: none; }
+  input[type=search]:focus { outline: none; border-color: var(--green); box-shadow: 0 0 0 4px rgba(15,107,63,.15); }
+  .clear {
+    position: absolute; right: 6px; top: 50%; translate: 0 -50%; width: 42px; height: 42px;
+    border: 0; background: none; color: var(--muted); border-radius: 10px; cursor: pointer; display: none;
+  }
+  .clear.on { display: grid; place-items: center; }
+  :is(button, a):focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  .status { min-height: 22px; margin: 14px 2px 8px; font-size: 14px; color: var(--muted); }
+  ul.res { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  li.row {
+    display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: start;
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px;
+  }
+  .name { font-weight: 650; font-size: 16px; word-break: break-word; }
+  .co { font-size: 13px; color: var(--muted); }
+  .side { text-align: right; display: grid; justify-items: end; gap: 3px; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 650;
+    padding: 3px 9px; border-radius: 999px; white-space: nowrap;
+  }
+  .badge.in { background: var(--green-bg); color: var(--green-ink); }
+  .badge.out { background: var(--grey-bg); color: var(--grey-ink); }
+  .price { font-size: 13px; color: var(--ink); white-space: nowrap; }
+  .price small { color: var(--muted); }
+  li.row.outrow .name { font-weight: 550; }
+  .more {
+    margin: 12px 0 0; width: 100%; height: 46px; font-size: 15px; font-weight: 600; color: var(--green-ink);
+    background: var(--card); border: 2px solid var(--line); border-radius: 12px; cursor: pointer;
+  }
+  .empty { background: var(--card); border: 1px dashed var(--line); border-radius: 12px; padding: 18px 16px; color: var(--muted); }
+  .empty b { color: var(--ink); }
+  .note { margin-top: 26px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+  .note p { margin: 0 0 8px; }
+  .warn {
+    margin: 0 0 14px; padding: 10px 14px; border-radius: 12px; font-size: 14px;
+    background: #fff4dc; border: 1px solid #ecd59f; color: #5c4300;
+  }
+  .call { display: none; margin-top: 12px; }
+  .call.on { display: inline-flex; }
+  .call a {
+    display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; border-radius: 12px;
+    background: var(--green); color: #fff; font-weight: 650; text-decoration: none;
+  }
+  @media (max-width: 380px) { h1 { font-size: 24px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="shop">
+    <div class="mark" aria-hidden="true">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+    </div>
+    <div><b id="shopName">Janata Pharmacy</b><span id="shopPlace"></span></div>
+  </div>
+
+  <h1>Is your medicine in stock?</h1>
+  <p class="lead">Search by medicine name before you visit the shop.</p>
+  <p class="warn" id="stale" role="status" hidden></p>
+
+  <div class="box">
+    <svg class="glass" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <label for="q" style="position:absolute;left:-9999px">Medicine name</label>
+    <input id="q" type="search" placeholder="Medicine name" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+    <button class="clear" id="clear" type="button" aria-label="Clear search">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+    </button>
+  </div>
+
+  <div class="status" id="status" aria-live="polite"></div>
+  <ul class="res" id="res"></ul>
+  <button class="more" id="more" type="button" hidden>Show more</button>
+
+  <div class="call" id="call"><a id="callLink" href="#">Call the shop</a></div>
+
+  <div class="note">
+    <p><b>Stock as of <span id="asof">…</span>.</b> Items sell through the day, so call before a long trip for a single strip.</p>
+    <p>Prescription medicines are given only against a valid prescription. This page lists what is on our shelves and is not medical advice.</p>
+    <p>This page does not store or send what you type.</p>
+  </div>
+  <noscript><p>This page needs JavaScript to search the stock list.</p></noscript>
+</div>
+
+<script type="application/json" id="data"></script>
+<script>
+/* Search logic for the Janata Pharmacy stock page.
+   Pure functions, no DOM. Runs in the browser and in Node (for tests). */
+(function (root) {
+  "use strict";
+
+  function norm(s) {
+    return String(s).toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim();
+  }
+
+  // Levenshtein distance with an early exit once it exceeds `max`.
+  function lev(a, b, max) {
+    if (Math.abs(a.length - b.length) > max) return max + 1;
+    var prev = new Array(b.length + 1), cur = new Array(b.length + 1), i, j;
+    for (j = 0; j <= b.length; j++) prev[j] = j;
+    for (i = 1; i <= a.length; i++) {
+      cur[0] = i;
+      var rowMin = cur[0];
+      for (j = 1; j <= b.length; j++) {
+        var cost = a.charCodeAt(i - 1) === b.charCodeAt(j - 1) ? 0 : 1;
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+        if (cur[j] < rowMin) rowMin = cur[j];
+      }
+      if (rowMin > max) return max + 1;
+      var t = prev; prev = cur; cur = t;
+    }
+    return prev[b.length];
+  }
+
+  // items: [[name, companyIndex, inStock(0|1), mrpLow, mrpHigh], ...]
+  function buildIndex(doc) {
+    var companyToks = doc.companies.map(function (c) { return norm(c).split(" ").filter(Boolean); });
+    var idx = doc.items.map(function (it, i) {
+      var n = norm(it[0]);
+      return {
+        i: i,
+        toks: n.split(" ").filter(Boolean),
+        dense: n.replace(/ /g, ""),
+        ctoks: it[1] >= 0 ? companyToks[it[1]] : [],
+        stock: it[2],
+        len: it[0].length
+      };
+    });
+    return { doc: doc, idx: idx };
+  }
+
+  // Score one query token against one item. Returns 0 when it does not match.
+  function tokenScore(q, e, allowFuzzy) {
+    var best = 0, k, t;
+    for (k = 0; k < e.toks.length; k++) {
+      t = e.toks[k];
+      if (t === q) { best = Math.max(best, 3); break; }
+      if (t.indexOf(q) === 0) best = Math.max(best, 2.5);
+    }
+    if (best >= 2.5) return best;
+    if (q.length >= 3 && e.dense.indexOf(q) !== -1) best = Math.max(best, 2);
+    for (k = 0; k < e.ctoks.length; k++) {
+      if (e.ctoks[k].indexOf(q) === 0 && q.length >= 3) best = Math.max(best, 1.5);
+    }
+    if (best > 0 || !allowFuzzy || q.length < 4) return best;
+    var maxEd = q.length >= 7 ? 2 : 1;
+    for (k = 0; k < e.toks.length; k++) {
+      t = e.toks[k];
+      if (t.length < 3) continue;
+      var d = Math.min(lev(q, t, maxEd), lev(q, t.slice(0, q.length), maxEd));
+      if (d <= maxEd) { best = Math.max(best, 1); break; }
+    }
+    return best;
+  }
+
+  function run(index, qToks, allowFuzzy) {
+    var out = [], n = index.idx.length, e, s, total, j, sc;
+    for (var i = 0; i < n; i++) {
+      e = index.idx[i];
+      total = 0;
+      for (j = 0; j < qToks.length; j++) {
+        sc = tokenScore(qToks[j], e, allowFuzzy);
+        if (sc === 0) { total = -1; break; }
+        total += sc;
+      }
+      if (total < 0) continue;
+      if (e.toks[0] && qToks[0] && e.toks[0].indexOf(qToks[0]) === 0) total += 2;
+      out.push({ i: e.i, score: total * 10 + (e.stock ? 3 : 0) - e.len * 0.01 });
+    }
+    out.sort(function (a, b) { return b.score - a.score; });
+    return out;
+  }
+
+  function search(index, query, limit) {
+    var qToks = norm(query).split(" ").filter(Boolean);
+    if (!qToks.length) return { hits: [], total: 0, fuzzy: false };
+    var res = run(index, qToks, false), fuzzy = false;
+    if (res.length < 3) {
+      var loose = run(index, qToks, true);
+      if (loose.length > res.length) { res = loose; fuzzy = true; }
+    }
+    return { hits: res.slice(0, limit || 40), total: res.length, fuzzy: fuzzy };
+  }
+
+  var api = { norm: norm, lev: lev, buildIndex: buildIndex, search: search };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.StockSearch = api;
+})(typeof window !== "undefined" ? window : globalThis);
+
+</script>
+<script>
+(function () {
+  "use strict";
+  // Edit these three lines for the shop. Leave phone empty to hide the call button.
+  var SHOP = { name: "Janata Pharmacy", place: "Sonarpur Bazar, Kolkata", phone: "" };
+  var PAGE = 40;
+  var STALE_HOURS = 36;
+
+  var doc = null, index = null, failed = false;
+
+  var $ = function (id) { return document.getElementById(id); };
+  var input = $("q"), res = $("res"), status = $("status"), more = $("more"), clearBtn = $("clear");
+  var limit = PAGE, timer = null;
+
+  $("shopName").textContent = SHOP.name;
+  $("shopPlace").textContent = SHOP.place;
+
+  // asOf is "2026-12-21T14:43:00+05:30" (export time) or a plain date.
+  function asOfTime(s) {
+    var hasTime = /T\d/.test(s || "");
+    var t = Date.parse(hasTime ? s : s + "T23:59:00+05:30");
+    return { t: t, hasTime: hasTime };
+  }
+  function fmtAsOf(s) {
+    var a = asOfTime(s);
+    if (isNaN(a.t)) return s || "unknown";
+    var o = { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric" };
+    if (a.hasTime) { o.hour = "numeric"; o.minute = "2-digit"; }
+    try { return new Date(a.t).toLocaleString("en-IN", o); } catch (e) { return new Date(a.t).toString(); }
+  }
+
+  // The standalone preview carries its data inline; the website fetches catalogue.json.
+  function loadData() {
+    var inline = $("data").textContent.trim();
+    if (inline.charAt(0) === "{") return Promise.resolve(JSON.parse(inline));
+    return fetch("catalogue.json", { cache: "no-cache" }).then(function (r) {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    });
+  }
+
+  if (SHOP.phone) {
+    $("callLink").href = "tel:" + SHOP.phone.replace(/[^+\d]/g, "");
+    $("callLink").textContent = "Call " + SHOP.phone;
+    $("call").classList.add("on");
+  }
+
+  function money(n) {
+    return "\u20B9" + n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  function row(item) {
+    var inStock = item[2] === 1;
+    var li = el("li", "row" + (inStock ? "" : " outrow"));
+    var left = el("div");
+    left.appendChild(el("div", "name", item[0]));
+    var co = item[1] >= 0 ? doc.companies[item[1]] : "";
+    if (co && co !== "UNKNOWN" && co !== "GENERAL") left.appendChild(el("div", "co", co));
+    var side = el("div", "side");
+    var b = el("span", "badge " + (inStock ? "in" : "out"), inStock ? "\u2713 In stock" : "Out of stock");
+    side.appendChild(b);
+    if (inStock && item[3] > 0) {
+      var p = el("div", "price");
+      p.appendChild(el("small", null, "MRP "));
+      p.appendChild(document.createTextNode(item[3] === item[4] ? money(item[3]) : money(item[3]) + " to " + money(item[4])));
+      side.appendChild(p);
+    }
+    li.appendChild(left); li.appendChild(side);
+    return li;
+  }
+
+  function render() {
+    var q = input.value;
+    clearBtn.classList.toggle("on", q.length > 0);
+    res.textContent = "";
+    more.hidden = true;
+    if (failed) {
+      status.textContent = "";
+      var err = el("li", "empty");
+      var et = el("div"); et.appendChild(el("b", null, "The stock list did not load."));
+      err.appendChild(et);
+      err.appendChild(el("div", null, "Check your internet connection and refresh the page, or ask at the counter."));
+      res.appendChild(err);
+      return;
+    }
+    if (!doc) { status.textContent = "Loading the stock list\u2026"; return; }
+    var trimmed = StockSearch.norm(q);
+    if (trimmed.length < 2) {
+      status.textContent = "Searching " + doc.items.length.toLocaleString("en-IN") + " medicines and health products.";
+      return;
+    }
+    var r = StockSearch.search(index, q, limit);
+    if (!r.hits.length) {
+      status.textContent = "";
+      var box = el("li", "empty");
+      var t = el("div"); t.appendChild(el("b", null, "Nothing found for \u201C" + q.trim() + "\u201D."));
+      box.appendChild(t);
+      box.appendChild(el("div", null, "Try another spelling or just the first part of the name. If it is still not here, ask at the counter."));
+      res.appendChild(box);
+      return;
+    }
+    status.textContent = r.fuzzy
+      ? "Close matches for \u201C" + q.trim() + "\u201D (" + r.total + ")"
+      : r.total + (r.total === 1 ? " result" : " results");
+    var frag = document.createDocumentFragment();
+    r.hits.forEach(function (h) { frag.appendChild(row(doc.items[h.i])); });
+    res.appendChild(frag);
+    if (r.total > r.hits.length) { more.hidden = false; more.textContent = "Show more (" + (r.total - r.hits.length) + " left)"; }
+  }
+
+  function schedule() {
+    limit = PAGE;
+    clearTimeout(timer);
+    timer = setTimeout(function () {
+      render();
+      try {
+        var u = new URL(location.href);
+        if (input.value.trim()) u.searchParams.set("q", input.value.trim()); else u.searchParams.delete("q");
+        history.replaceState(null, "", u);
+      } catch (e) {}
+    }, 90);
+  }
+
+  input.addEventListener("input", schedule);
+  clearBtn.addEventListener("click", function () { input.value = ""; schedule(); input.focus(); });
+  more.addEventListener("click", function () { limit += PAGE; render(); });
+
+  try {
+    var pre = new URL(location.href).searchParams.get("q");
+    if (pre) input.value = pre.slice(0, 80);
+  } catch (e) {}
+  render();
+
+  loadData().then(function (d) {
+    doc = d;
+    index = StockSearch.buildIndex(doc);
+    $("asof").textContent = fmtAsOf(doc.asOf);
+    var a = asOfTime(doc.asOf);
+    if (!isNaN(a.t) && Date.now() - a.t > STALE_HOURS * 3600 * 1000) {
+      var w = $("stale");
+      w.textContent = "This list was last updated " + fmtAsOf(doc.asOf) +
+        ". Stock may have changed since then, so check with the shop before you come.";
+      w.hidden = false;
+    }
+    render();
+  }).catch(function () {
+    failed = true;
+    $("asof").parentNode.textContent = "Stock time not available.";
+    render();
+  });
+})();
+</script>
+</body>
+</html>
