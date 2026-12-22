@@ -115,7 +115,7 @@ function check(name, cond, detail) {
   const stock = JSON.parse(kv.get("otc_stock") || "{}");
   const names = (stock.items || []).map((i) => i[0]);
   const rx = names.filter((nm) => /AZITHRAL|RANTAC|DOLO|PANTOP|SYP/.test(nm));
-  check("cron stored only allowlisted items", names.length > 20 && names.length <= 41 && rx.length === 0, `${names.length} items, asOf ${stock.asOf}`);
+  check("cron stored only allowlisted items", names.length > 20 && names.length <= 119 && !names.some((n) => /CALPOL T TAB|VAGINAL/.test(n)) && rx.length === 0, `${names.length} items, asOf ${stock.asOf}`);
 }
 
 // 4. New person asks for a product: age check first, then the answer
