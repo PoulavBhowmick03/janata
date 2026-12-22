@@ -130,11 +130,11 @@ async function handleMessage(msg, phoneId, env) {
   let replies = result.replies;
   if (result.query) {
     const tester = isTester(env, to);
-    const ask = (queries) => askShop(env, { queries, original: result.query, tester, shop, from: result.from });
+    const ask = (queries) => askShop(env, { queries, original: result.query, tester, shop, from: result.from, brand: result.brand });
     let res = await ask([result.query]);
     if (res.notFound && env.ANTHROPIC_API_KEY) {
       const names = await extractNames(result.query, env);
-      if (names.advice) res = { replies: [adviceReply(shop)] };
+      if (names.advice) res = { replies: [adviceReply(shop, new Date())] };
       else if (names.topic) res = { replies: [topicReply(names.topic, shop, new Date(), result.query)] };
       else if (names.products.length) {
         const again = await ask(names.products);
@@ -161,7 +161,7 @@ async function send(env, phoneId, to, m) {
     payload.interactive = {
       type: "list",
       body: { text: m.body },
-      action: { button: m.button, sections: [{ title: "Everyday items", rows: m.rows }] },
+      action: { button: m.button, sections: [{ title: m.section || "Everyday items", rows: m.rows }] },
     };
   } else {
     payload.type = "text";

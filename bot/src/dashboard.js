@@ -42,7 +42,7 @@ export async function handleShop(request, env) {
   const no = refuse(request.headers.get("x-admin-key") || "", env.ADMIN_KEY, "ADMIN_KEY");
   if (no) return no;
   if (path === "/shop/data" && method === "GET") return shopStub(env).fetch("https://shop.internal/data");
-  if ((path === "/shop/show" || path === "/shop/discount") && method === "POST") {
+  if (["/shop/show", "/shop/discount", "/shop/missed"].includes(path) && method === "POST") {
     return shopStub(env).fetch("https://shop.internal" + path.slice("/shop".length),
       { method: "POST", body: await request.text() });
   }

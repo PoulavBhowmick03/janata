@@ -4,7 +4,7 @@ import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import worker, { Shop } from "../src/worker.js";
 import { openLine, prettyName } from "../src/bot.js";
-import { isEveryday, isInfantProduct, shopPrices, emptyDiscounts } from "../src/rules.js";
+import { blockedReason, isEveryday, isInfantProduct, shopPrices, emptyDiscounts } from "../src/rules.js";
 
 const CATALOGUE = readFileSync(process.argv[2] || new URL("../../catalogue.json", import.meta.url), "utf8");
 const SECRET = "test-app-secret";
@@ -37,7 +37,10 @@ const stored = new Map();
 let shopObject;
 const newShopObject = () => (shopObject = new Shop({ storage: {
   async get(k) { return stored.has(k) ? structuredClone(stored.get(k)) : undefined; },
-  async put(k, v) { stored.set(k, structuredClone(v)); },
+  async put(k, v) {
+    if (typeof k === "object") for (const [name, value] of Object.entries(k)) stored.set(name, structuredClone(value));
+    else stored.set(k, structuredClone(v));
+  },
 } }, env));
 newShopObject();
 env.SHOP = { idFromName: (n) => n, get: () => ({ fetch: (url, opts) => shopObject.fetch(new Request(url, opts)) }) };
@@ -100,7 +103,19 @@ async function tap(from, id, title) {
 const bodyOf = (s) => (s.body.type === "text" ? s.body.text.body : s.body.interactive.body.text);
 
 // The part of a reply about one product, or undefined.
-const block = (reply, name) => reply.split("\n\n").find((b) => b.startsWith("*" + prettyName(name) + "*"));
+// Works for the single-product layout, the one-line-each layout and the out-of-stock line.
+const block = (reply, name) => {
+  const full = prettyName(name);
+  const single = reply.split("\n\n").find((b) => b.startsWith(`*${full}*`));
+  if (single) return single;
+  let brand = "";
+  for (const line of reply.split("\n")) {
+    const head = /^✅ \*(?:(.+), )?in stock\*$/i.exec(line);
+    if (head) brand = head[1] ? head[1] + " " : "";
+    if (line.startsWith("• ") && (line + ":").startsWith("• " + (full.startsWith(brand) ? full.slice(brand.length) : full) + ":")) return "In stock " + line;
+    if (line.startsWith("❌ Out of stock: ") && line.includes(full)) return "Out of stock";
+  }
+};
 
 const results = [];
 function check(name, cond, detail) {
@@ -140,13 +155,13 @@ function check(name, cond, detail) {
   check("first message gets the 18+ question with two buttons",
     r1.length === 1 && gate.body.type === "interactive" && gate.body.interactive.action.buttons.length === 2, bodyOf(gate));
   const r2 = await tap("911111111111", "age_yes", "Yes, I'm 18+");
-  check("after Yes, the pending question is answered", r2.length === 1 && /Dettol Liquid/.test(bodyOf(r2[0])) && /In stock/.test(bodyOf(r2[0])), bodyOf(r2[0]));
+  check("after Yes, the pending question is answered", r2.length === 1 && /In stock/.test(block(bodyOf(r2[0]), "DETTOL LIQUID 60ML 1")), bodyOf(r2[0]));
 }
 
 // 5. Confirmed adult, typo and units
 {
   const r = await say("911111111111", "vicks vaporab 25gm");
-  check("typo still finds Vicks VapoRub 25gm", /Vicks Vaporub 25gm/.test(bodyOf(r[0])), bodyOf(r[0]));
+  check("typo still finds Vicks VapoRub 25gm", !!block(bodyOf(r[0]), "VICKS VAPORUB 25GM 1"), bodyOf(r[0]));
   const r2 = await say("911111111111", "volini gel 30 ache?");
   check("Banglish filler words ignored", /Volini Gel 30gm/.test(bodyOf(r2[0])), bodyOf(r2[0]));
 }
@@ -214,7 +229,7 @@ function check(name, cond, detail) {
   env.ANTHROPIC_API_KEY = "test-key";
   env.ANTHROPIC_BASE = "https://anthropic.test";
   const r = await say("911111111111", "ডেটল আছে?");
-  check("AI reads Bengali script and the bot answers from stock", /Dettol Liquid/.test(bodyOf(r[0])) && aiCalls === 1, bodyOf(r[0]));
+  check("AI reads Bengali script and the bot answers from stock", !!block(bodyOf(r[0]), "DETTOL LIQUID 60ML 1") && aiCalls === 1, bodyOf(r[0]));
   const r2 = await say("911111111111", "জ্বর হলে কি খাব?");
   check("AI flags an advice question in Bengali", /can't give medical advice/.test(bodyOf(r2[0])), bodyOf(r2[0]));
   delete env.ANTHROPIC_API_KEY;
@@ -240,7 +255,7 @@ const row = (name) => catalogue.items.find((i) => i[0] === name);
   const d = await right.json();
   check("owner data needs the right key and lists every product",
     wrong.status === 401 && right.status === 200 && d.items.length === catalogue.items.length && d.suggested.length === 119 &&
-    d.injection.length > 10 && d.infant.length > 30, `${d.items.length} products, ${d.injection.length} injections, ${d.infant.length} baby items`);
+    Object.keys(d.blocked).length > 150 && d.infant.length > 30, `${d.items.length} products, ${Object.keys(d.blocked).length} never shown, ${d.infant.length} baby items`);
 }
 
 {
@@ -256,7 +271,7 @@ const row = (name) => catalogue.items.find((i) => i[0] === name);
 
 {
   const hidden = await ask("pan 40");
-  await owner("/shop/show", { names: ["PAN 40MG TAB 20"], show: true });
+  await owner("/shop/show", { names: ["PAN 40MG TAB 20"], show: true, packChecked: true });
   const shown = await ask("pan 40");
   check("a medicine outside the suggestions is hidden until the owner allows it",
     !block(hidden, "PAN 40MG TAB 20") && block(shown, "PAN 40MG TAB 20") === "*Pan 40mg Tab 20*\n✅ In stock\nMRP: ₹257.05", shown);
@@ -316,17 +331,19 @@ const row = (name) => catalogue.items.find((i) => i[0] === name);
   check("showing over 100 at once, injections in bulk and unknown types are refused", [many, inj, badType].every((r) => r.status === 400));
   const undo = await (await owner("/shop/show", { names: [name], show: null })).json();
   check("undo returns a medicine to not chosen", !(name in undo.approvals));
-  await owner("/shop/show", { names: [name], show: true });
+  await owner("/shop/show", { names: [name], show: true, packChecked: true });
 }
 
 {
   const baby = "LACTOGEN 1 400GM REFIL 1";
-  await owner("/shop/show", { names: [baby], show: true });
+  const refused = await owner("/shop/show", { names: [baby], show: true, packChecked: true });
   const reply = await ask("lactogen 1");
   const direct = await owner("/shop/discount", { scope: "item", key: baby, pct: 5 });
   const b = block(reply, baby);
-  check("baby milk never shows a discount, even with a shop-wide one",
-    b && /MRP/.test(b) && !/Discounted Price/.test(b) && direct.status === 400, b);
+  check("baby milk can never be shown or discounted", refused.status === 400 && !b && direct.status === 400);
+  check("bandages, thermometers, insulin and test kits can never be shown; look-alike names can",
+    ["DETTOL PLASTER WASHPROOF 110", "HICKS DIGITAL THERMOMETER 1", "HUMAN MIXTARD 30/70 40U 10ML 1", "PREGA NEWS 1", "VOVERAN INJECTION 1ML 1"].every(blockedReason) &&
+    !["PREGALIN 50MG CAP 10", "JOHNSONS COTTON BUDS 30P 1", "HAIR 4U 2% LOTION 1", "LANCET TAB 10", "PAN 40MG TAB 20"].some(blockedReason));
   check("baby items recognised, ordinary ones not",
     ["CERELAC STAGE 1 RICE 1", "NANPRO 2 400GM REFIL 1", "NESTLE PRENAN 400GM JAR 1", "NAN LO LAC INFANT FORMULA 1", "MORISON FEEDER 125ML 1"].every(isInfantProduct) &&
     !["CALSTAGE TAB 10", "NANDROLONE TAB", "DETTOL LIQUID 60ML 1", "PAN 40MG TAB 20"].some(isInfantProduct));
@@ -397,18 +414,22 @@ check("product names are readable", ["4 QUIN BROM EYE DROP 1", "TELMA AM TAB 15"
   check("welcome comes with a list of everyday items", hello.body.interactive.type === "list" &&
     hello.body.interactive.action.sections[0].rows.length === 10 && hello.body.interactive.action.button.length <= 20 &&
     hello.body.interactive.action.sections[0].rows.every((r) => r.title.length <= 24));
-  const a = (q) => ask(q, who);
+  const a = async (q) => {
+    const { body } = (await say(who, q))[0];
+    const rows = body.type === "interactive" && body.interactive.type === "list" ? body.interactive.action.sections[0].rows : [];
+    return [bodyOf({ body }), ...rows.map((x) => x.title)].join("\n");
+  };
   const two = await a("dettol and boroline");
   check("two products in one message are both answered", /Dettol/.test(two) && /Boroline/.test(two), two);
   const mixed = await a("dettol, azithral 500");
   check("a product we can't discuss is named as not found, without stock or price", /Dettol/.test(mixed) && /couldn't find "azithral 500"/.test(mixed));
   check("words customers use find the right products", /Whisper|Stayfree|Sofy|Carefree/.test(await a("sanitary pads")) &&
     /Pampers/.test(await a("baby diapers size L")) && /Sensodyne/.test(await a("toothpaste")) && /Ensure|Horlicks/.test(await a("health drinks")));
-  const under = [...(await a("horlicks under 300")).matchAll(/Discounted Price: \*.*?₹([\d.]+)\*/g)].map((m) => Number(m[1]));
+  const under = [...(await a("horlicks under 300")).matchAll(/off: \*.*?₹([\d.]+)\*/g)].map((m) => Number(m[1]));
   check("a price limit is respected, even for the dearest batch", under.length > 0 && under.every((n) => n <= 300), under.join());
-  const talk = [["how much is dettol", /In stock/], ["how much crocin should i take", /medical advice/], ["medicine for fever", /medical advice/],
+  const talk = [["how much is dettol", /in stock/], ["how much crocin should i take", /medical advice/], ["medicine for fever", /medical advice/],
     ["do you deliver?", /don't deliver/], ["can i pay by upi", /at the shop/], ["can i return it", /returns/], ["who are you", /automated/],
-    ["thank you", /welcome/], ["any discount?", /MRP, discount/], ["do i need a prescription for pan 40", /ask the pharmacist/],
+    ["thank you", /welcome/], ["painkillers", /Our pharmacist can tell/], ["any cough syrup?", /Our pharmacist can tell/], ["any discount?", /MRP, discount/], ["do i need a prescription for pan 40", /ask the pharmacist/],
     ["he took an overdose", /112/], ["are you open on sunday", /call before you come/], ["ডেটল", /English letters/], ["pan d under 500", /couldn't find/],
     ["vim", /Vim Dish/i], ["eno", /Eno/i]];
   const wrong = [];
@@ -417,10 +438,55 @@ check("product names are readable", ["4 QUIN BROM EYE DROP 1", "TELMA AM TAB 15"
   const first = (await say(who, "whisper"))[0].body.interactive;
   const id = first.action.buttons[0].reply.id;
   const next = bodyOf((await tap(who, id, "Show more"))[0]);
-  check("Show more gives the next five", /Showing 1 to 5/.test(first.body.text) && /Showing 6 to 10/.test(next) && first.body.text.length <= 1024 && id.length <= 256);
+  check("Show more gives the next eight", /Showing 1 to 8/.test(first.body.text) && /Showing 9 to 16/.test(next) && first.body.text.length <= 1024 && id.length <= 256);
   const at = (utc) => openLine("10:30 am to 2:30 pm and 4:30 pm to 11 pm", new Date("2026-12-22T" + utc + ":00Z"));
   check("open or closed is worked out in Indian time", /open now, until 2:30 pm/.test(at("06:00")) && /open at 4:30 pm/.test(at("10:00")) &&
     /open now, until 11 pm/.test(at("17:29")) && /10:30 am tomorrow/.test(at("17:30")) && /open at 10:30 am\./.test(at("20:00")));
+}
+
+{
+  const who = "977777777777";
+  const pads = (await say(who, "sanitary pads"))[0].body.interactive;
+  const rows = pads.action.sections[0].rows;
+  const whisper = rows.find((x) => x.title === "Whisper");
+  const got = (await tap(who, whisper.id, whisper.title))[0].body;
+  const text = got.interactive.body.text;
+  const nextId = got.interactive.action.buttons[0].reply.id;
+  const more = bodyOf((await tap(who, nextId, "Show more"))[0]);
+  check("many matches: asks for the brand, then shows only that brand, page by page", pads.type === "list" && rows.length <= 10 &&
+    rows.every((x) => x.id.length <= 200 && x.title.length <= 24) && /^✅ \*Whisper, in stock\*/.test(text) &&
+    !/Stayfree|Out of stock/.test(text) && /^✅ \*Whisper, in stock\*/.test(more), text);
+  const all = rows.find((x) => x.title === "All brands");
+  check("All brands lists everything", /Showing 1 to 8/.test(bodyOf((await tap(who, all.id, all.title))[0])));
+  check("browsing hides what is out of stock, asking by name does not", !/Out of stock/.test(await ask("toothbrush", who)) && /Out of stock/.test(await ask("vim", who)));
+}
+
+{
+  const name = "AZITHRAL 500MG TAB 5";
+  const real = catalogue.items.map((x) => x[0]).find((n) => n.startsWith("AZITHRAL 500")) || name;
+  const without = await owner("/shop/show", { names: [real], show: true });
+  // As saved before the pack check existed: shown, but never checked.
+  stored.set("approvals", { ...stored.get("approvals"), [real]: true });
+  newShopObject();
+  const old = block(await ask("azithral 500"), real);
+  const ok = await owner("/shop/show", { names: [real], show: true, packChecked: true });
+  const now = block(await ask("azithral 500"), real);
+  check("a medicine outside the safe lists needs the pack check, also if it was shown before the check existed",
+    without.status === 400 && !old && ok.status === 200 && !!now);
+  await owner("/shop/show", { names: [real], show: false });
+}
+
+{
+  stored.delete("missed");
+  await ask("azithral 500");
+  await ask("azithral 500 ache?");
+  await ask("my number is 9876543210 call me about azithral");
+  await ask("pan d and dettol");
+  const { missed } = await (await owner("/shop/data")).json();
+  check("missed searches are counted, without phone numbers", missed["AZITHRAL 500"].n === 2 && missed["PAN D"].n === 1 &&
+    !/98765|977777|955555/.test(JSON.stringify(missed)), JSON.stringify(missed));
+  const after = await (await owner("/shop/missed", { key: "PAN D" })).json();
+  check("the owner can remove one", !("PAN D" in after.missed) && "AZITHRAL 500" in after.missed && (await owner("/shop/missed", { key: "X" }, "wrong-key-000000")).status === 401);
 }
 
 const failed = results.filter(([, ok]) => !ok);

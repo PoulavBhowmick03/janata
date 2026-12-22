@@ -11,7 +11,7 @@ import { norm, buildIndex, search } from "./search.js";
 
 export const AGE_YES = "age_yes";
 export const AGE_NO = "age_no";
-const MAX_LIST = 5;
+const MAX_LIST = 8;
 
 // Words people wrap around a product name, in English, Hinglish and Banglish.
 const FILLER = new Set((
@@ -101,11 +101,11 @@ function range(lo, hi) {
 }
 
 // Marg writes "PAN 40MG TAB 20" and ends single packs with " 1". Shown as "Pan 40mg Tab 20".
-const SHORT_WORDS = new Set("TAB CAP SYP EYE EAR GEL OIL JAR KID PAN KIT BAR LIV MAX DRY POT PAD BAG BOX DAY AIR HOT ICE RUB".split(" "));
+const SHORT_WORDS = new Set("TAB CAP SYP EYE EAR GEL OIL JAR KID PAN KIT BAR LIV MAX DRY POT PAD BAG BOX DAY AIR HOT ICE RUB ALL GUM VIM NOT OUT IN".split(" "));
 export function prettyName(name) {
   return name.replace(/ 1$/, "").replace(/`/g, "'").replace(/[*_~]/g, " ")
     .replace(/[A-Z]+/g, (w, at, all) => {
-      if (/\d/.test(all[at - 1] || "") && /^(MG|ML|GM|KG|MCG|CM|G)$/.test(w)) return w.toLowerCase();
+      if (/\d/.test(all[at - 1] || "") && /^(MG|ML|GM|KG|MCG|CM|G|PC|PCS|S|IN)$/.test(w)) return w.toLowerCase();
       return w.length > 3 || SHORT_WORDS.has(w) ? w[0] + w.slice(1).toLowerCase() : w;
     });
 }
@@ -177,9 +177,25 @@ function minorReply(shop) {
     `with a parent or guardian, or ask them to message us.`);
 }
 
-export function adviceReply(shop) {
-  return text(`I can't give medical advice or discuss prescription medicines here. Please speak to the ` +
-    `pharmacist at ${shopLine(shop)}, or ${callLine(shop)}.`);
+// Contact line that says whether anyone is there to answer.
+function pharmacistLine(shop, now) {
+  const open = openLine(shop.hours, now).replace("By our usual hours we're", "The shop is");
+  return `Please ${callLine(shop)} or visit ${shopLine(shop)}.${open ? " " + open : ""}`;
+}
+
+export function adviceReply(shop, now) {
+  return text(`I can't give medical advice, but our pharmacist can help. ${pharmacistLine(shop, now)}\n\n` +
+    `If you only want stock or price, send just the product name.`);
+}
+
+// "Painkillers", "cough syrup": a kind of medicine, not a name. Choosing one is the pharmacist's job.
+const KINDS = new RegExp("\\b(pain ?killers?|pain relief|anti ?biotics?|multi ?vitamins?|vitamins?|antacids?|anti ?allerg\\w+|steroids?|laxatives?|" +
+  "sleeping (pills?|tablets?)|(cough |cold |fever |gas |bp |sugar |pain |acidity |allergy |thyroid |diabetes |skin |stomach |headache |sleep |" +
+  "loose motion )(medicines?|syrups?|tablets?|tabs?|pills?|drops?|creams?|ointments?)|(eye|ear|nose) ?drops?|syrups?|ointments?|pills?)\\b", "gi");
+const isKind = (t) => t.replace(KINDS, " ") !== t && !cleanQuery(t.replace(KINDS, " "));
+function kindReply(shop, now) {
+  return text(`Our pharmacist can tell you which one is right for you. ${pharmacistLine(shop, now)}\n\n` +
+    `If you already know the name, send it and I'll check stock and price.`);
 }
 
 function shopInfoReply(shop, first) {
@@ -202,6 +218,14 @@ export function formatAsOf(asOf) {
   }
 }
 
+// The brand customers would name, usually the first word.
+const BRANDS = [[/^NOT ?OUT/, "NOT OUT"], [/^KARE IN/, "KARE IN"], [/^ORAL B/, "ORAL B"], [/^JOHNSON/, "JOHNSONS"], [/^LIFE?FREE/, "LIFREE"],
+  [/^CLEAN & CLEAR/, "CLEAN & CLEAR"], [/^(HICKS )?ADULT /, "ADULT DIAPERS"], [/^DETT?OL/, "DETTOL"], [/^(WOMEN|JUNIOR|MOTHER) HORLICKS/, "HORLICKS"]];
+export function brandOf(name) {
+  const known = BRANDS.find(([start]) => start.test(name));
+  return known ? known[1] : norm(name).split(" ")[0];
+}
+
 // Products for one thing the customer named. An empty list when nothing matches.
 function lookUp(q, stock) {
   const { doc, index } = stock;
@@ -214,7 +238,7 @@ function lookUp(q, stock) {
       const fewer = found.filter((i) => norm(doc.items[i][0]).split(" ").some((t) => t.startsWith(w)));
       if (fewer.length) found = fewer;
     }
-    if (found.length) return { found: found.sort(byStock), fuzzy: false };
+    if (found.length) return { found: found.sort(byStock), fuzzy: false, group: true };
   }
   const words = cleanQuery(q);
   if (!words) return { found: [], fuzzy: false };
@@ -237,8 +261,9 @@ function lookUp(q, stock) {
 // priceOf(row, companies): optional, [low, high, percent] when there is a discount. The percent
 // is null for a fixed rupee price.
 // queries: what the customer asked, or several product names when the AI split a message.
-// from: how many matches were already shown ("Show more").
-export function answer(queries, stock, shop, original, priceOf, from = 0) {
+// from: how many were already shown ("Show more"). brand: the one picked from the brand list.
+// Returns { replies, notFound, missed } where missed lists the words that found nothing.
+export function answer(queries, stock, shop, original, priceOf, { from = 0, brand = "" } = {}) {
   if (!stock) {
     return { replies: [text(`The stock list is updating. Please try again in a few minutes, or ${callLine(shop)}.`)] };
   }
@@ -259,51 +284,109 @@ export function answer(queries, stock, shop, original, priceOf, from = 0) {
     if (parts.length > 1 && split.some((x) => x.found.length)) asks = split;
   }
   for (const x of asks) {
+    if (brand && brand !== "*") x.found = x.found.filter((i) => brandOf(items[i][0]) === brand);
     if (limit) x.found = x.found.filter((i) => items[i][2] && cost(i) > 0 && most(i) <= Number(limit[1]));
     if (cheap) x.found = x.found.filter((i) => items[i][2] && cost(i) > 0).sort((a, b) => cost(a) - cost(b));
   }
 
-  const each = asks.length > 1 ? 2 : MAX_LIST;
-  const shown = [...new Set(asks.flatMap((x) => x.found.slice(from, from + each)))];
-  if (!shown.length) {
+  const missed = brand || limit ? [] : asks.filter((x) => !x.found.length || x.guess).map((x) => x.q);
+  if (!asks.some((x) => x.found.length)) {
     if (!/[a-z]/i.test(original)) {
-      return { notFound: true, replies: [text("Please type the product name in English letters, like Dettol.\n" +
+      return { notFound: true, missed: [], replies: [text("Please type the product name in English letters, like Dettol.\n" +
         "\u0985\u09A8\u09C1\u0997\u09CD\u09B0\u09B9 \u0995\u09B0\u09C7 \u0987\u0982\u09B0\u09C7\u099C\u09BF \u0985\u0995\u09CD\u09B7\u09B0\u09C7 \u09A8\u09BE\u09AE \u09B2\u09BF\u0996\u09C1\u09A8, \u09AF\u09C7\u09AE\u09A8 Dettol.")] };
     }
     const about = `"${original.trim().slice(0, 60)}"`;
     return {
       replies: [text((limit ? `I couldn't find anything in stock for ${about}. Try a higher price, or `
-        : `I couldn't find ${about} among the items I can check here. Check the spelling, or `) +
+        : `I couldn't find ${about} among the items I can check here. If the spelling is right, `) +
         `${callLine(shop)}. The pharmacist can help with everything else, including prescription medicines.`)],
       notFound: true,
+      missed,
     };
   }
-  // One short block per product. *text* is bold in WhatsApp.
-  const blocks = shown.map((i) => {
-    const it = items[i];
-    const name = `*${prettyName(it[0])}*\n`;
-    if (!it[2]) return `${name}\u274C Out of stock`;
-    if (!(it[3] > 0)) return `${name}\u2705 In stock`;
-    const p = ours(i);
-    return `${name}\u2705 In stock\nMRP: ${range(it[3], it[4])}` +
-      (p ? `\nDiscount: ${discountText(it, p)}\nDiscounted Price: *${range(p[0], p[1])}*` : "");
-  });
-  if (asks.some((x) => x.fuzzy && x.found.length)) blocks.unshift("Closest matches:");
-  const missing = asks.filter((x) => !x.found.length).map((x) => `"${x.q.trim().slice(0, 40)}"`);
-  if (missing.length) blocks.push(`I couldn't find ${missing.join(" or ")}. Please ${callLine(shop)} about that.`);
   const when = formatAsOf(stock.doc.asOf);
-  const foot = [when ? `Stock as of ${when}. It can change.` : "", `Visit: ${shopLine(shop)}`,
-    shop.phone ? `Call: ${shop.phone}` : ""].filter(Boolean).join("\n");
-  const total = asks.length > 1 ? 0 : asks[0].found.length;
-  if (total > from + each) {
-    const body = [...blocks, `Showing ${from + 1} to ${from + shown.length} of ${total}.`, foot].join("\n\n");
-    // WhatsApp allows 1024 characters above buttons and 256 in a button's hidden id.
-    if (body.length <= 1024 && original.length <= 200) {
-      return { replies: [{ kind: "buttons", body, buttons: [{ id: `more:${from + each}:${original}`, title: "Show more" }] }] };
+  const foot = when ? `Stock as of ${when}. It can change.` : "";
+  const reply = (parts) => ({ replies: [text([...parts, foot].filter(Boolean).join("\n\n"))], missed });
+
+  // One product: the full layout. *text* is bold in WhatsApp.
+  if (asks.length === 1 && asks[0].found.length === 1) {
+    const i = asks[0].found[0];
+    const it = items[i];
+    const lines = [`*${prettyName(it[0])}*`, it[2] ? "\u2705 In stock" : "\u274C Out of stock"];
+    if (it[2] && it[3] > 0) {
+      const p = ours(i);
+      lines.push(`MRP: ${range(it[3], it[4])}`);
+      if (p) lines.push(`Discount: ${discountText(it, p)}`, `Discounted Price: *${range(p[0], p[1])}*`);
     }
-    blocks.push(`More matches found. Send the full name, like "volini gel 30".`);
+    return reply([asks[0].fuzzy ? "Closest match:" : "", lines.join("\n")]);
   }
-  return { replies: [text([...blocks, foot].join("\n\n"))] };
+
+  // Several products: one line each, under a heading.
+  const line = (i, heading) => {
+    const it = items[i];
+    const full = prettyName(it[0]);
+    const name = full.startsWith(heading + " ") ? full.slice(heading.length + 1) : full;
+    if (!(it[3] > 0)) return `\u2022 ${name}`;
+    const p = ours(i);
+    return `\u2022 ${name}: MRP ${range(it[3], it[4])}` + (p ? `, ${discountText(it, p)} off: *${range(p[0], p[1])}*` : "");
+  };
+  const block = (list) => {
+    const brands = new Set(list.map((i) => brandOf(items[i][0])));
+    const heading = brands.size === 1 ? prettyName([...brands][0]) : "";
+    return `\u2705 *${heading ? heading + ", in stock" : "In stock"}*\n` + list.map((i) => line(i, heading)).join("\n");
+  };
+  const outLine = (list) => `\u274C Out of stock: ${list.slice(0, 4).map((i) => prettyName(items[i][0])).join(", ")}` +
+    (list.length > 4 ? ` and ${list.length - 4} more` : "");
+
+  if (asks.length > 1) {
+    const parts = [];
+    for (const x of asks) {
+      const inStock = x.found.filter((i) => items[i][2]);
+      const q = x.q.trim().slice(0, 40);
+      if (!x.found.length) parts.push(`I couldn't find "${q}". Please ${callLine(shop)} about that.`);
+      else if (!inStock.length) parts.push(outLine(x.found));
+      else {
+        parts.push(block(inStock.slice(0, 4)) +
+          (inStock.length > 4 ? `\n${inStock.length - 4} more. Send "${q}" to see them.` : ""));
+      }
+    }
+    return reply(parts);
+  }
+
+  const { found, fuzzy, group } = asks[0];
+  const inStock = found.filter((i) => items[i][2]);
+  if (!inStock.length) return reply([outLine(found)]);
+  const count = {};
+  for (const i of inStock) count[brandOf(items[i][0])] = (count[brandOf(items[i][0])] || 0) + 1;
+  const brands = Object.keys(count).sort((a, b) => count[b] - count[a] || (a < b ? -1 : 1));
+
+  // Too many to read: ask for the brand first. A list holds 10 rows, a row id 200 characters.
+  if (!brand && !fuzzy && !cheap && from === 0 && inStock.length > MAX_LIST && brands.length > 1 && original.length <= 120) {
+    const rows = brands.slice(0, 9).map((b) => ({
+      id: `go:0:${b}:${original}`, title: prettyName(b).slice(0, 24), description: `${count[b]} in stock`,
+    }));
+    rows.push({ id: `go:0:*:${original}`, title: "All brands", description: `${inStock.length} in stock` });
+    return { replies: [{ kind: "list", body: `${inStock.length} of these are in stock. Which brand would you like?`,
+      button: "Choose a brand", section: "Brands", rows }], missed };
+  }
+
+  const page = inStock.slice(from, from + MAX_LIST);
+  if (!page.length) return reply(["That's all of them."]);
+  const parts = [fuzzy ? "Closest matches:" : "", block(page)];
+  // Out-of-stock products are named only when the person asked by name, not while browsing.
+  const last = from + page.length >= inStock.length;
+  if (last && !group && !brand && !limit && !cheap && brands.length === 1) {
+    const out = found.filter((i) => !items[i][2]);
+    if (out.length) parts.push(outLine(out));
+  }
+  if (from > 0 || !last) parts.push(`Showing ${from + 1} to ${from + page.length} of ${inStock.length}.`);
+  // WhatsApp allows 1024 characters above buttons and 256 in a button's hidden id.
+  const body = [...parts, foot].filter(Boolean).join("\n\n");
+  if (!last && body.length <= 1024 && original.length <= 200) {
+    return { replies: [{ kind: "buttons", body, buttons: [{ id: `go:${from + MAX_LIST}:${brand}:${original}`, title: "Show more" }] }], missed };
+  }
+  if (!last) parts.push(`More matches found. Send the full name, like "volini gel 30".`);
+  return reply(parts);
 }
 
 // inbound: { type, text, buttonId }
@@ -313,10 +396,12 @@ export function answer(queries, stock, shop, original, priceOf, from = 0) {
 export function decide(inbound, user, shop, now = new Date()) {
   const before = JSON.stringify(user || {});
   const u = Object.assign({}, user || {});
-  const out = (replies, query) => ({ replies, user: JSON.stringify(u) !== before ? u : null, query: query || null, from });
-  const more = /^more:(\d+):([\s\S]+)$/.exec(inbound.buttonId || "");
-  const from = more ? Number(more[1]) : 0;
-  const t = (more ? more[2] : inbound.text || "").trim();
+  const out = (replies, query) => ({ replies, user: JSON.stringify(u) !== before ? u : null, query: query || null, from, brand });
+  // Buttons and lists carry the question they belong to, so nothing has to be stored.
+  const again = /^go:(\d+):([^:]*):([\s\S]+)$/.exec(inbound.buttonId || "");
+  const from = again ? Number(again[1]) : 0;
+  const brand = again ? again[2] : "";
+  const t = (again ? again[3] : inbound.text || "").trim();
 
   if (inbound.type === "image" || inbound.type === "document") {
     return out([text(`Please don't send prescriptions or photos here. Bring your prescription to ` +
@@ -359,7 +444,8 @@ export function decide(inbound, user, shop, now = new Date()) {
   }
   const topic = topicOf(t);
   if (topic) return out([topicReply(topic, shop, now, t)]);
-  if (ADVICE.test(t)) return out([adviceReply(shop)]);
+  if (isKind(t)) return out([kindReply(shop, now)]);
+  if (ADVICE.test(t)) return out([adviceReply(shop, now)]);
   if (THANKS.test(t)) return out([text(`${/^(ok|great|nice|good|bye)/i.test(t) ? "Okay!" : "You're welcome!"} Send a product name anytime.`)]);
 
   if (GREETING.test(t) && cleanQuery(t) === "") {

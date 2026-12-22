@@ -28,6 +28,7 @@ h1{font-size:21px;line-height:1.2;margin:0}
 #asof.old{background:var(--mark);color:var(--ink);padding:1px 8px;border-radius:4px}
 nav{position:fixed;left:0;right:0;bottom:0;z-index:5;display:flex;background:var(--ink);padding-bottom:env(safe-area-inset-bottom)}
 nav button{flex:1 1 auto;min-height:58px;padding:4px 2px;border:0;border-radius:0;background:none;color:#d5def5;font-size:16px;border-top:4px solid transparent}
+@media (max-width:379px){nav button{font-size:14px}}
 nav button[aria-current=page]{color:#fff;font-weight:600;border-top-color:var(--mark)}
 nav :focus-visible{outline-color:var(--mark);outline-offset:-4px}
 h2{font-size:23px;line-height:1.25;margin:20px 0 4px}
@@ -62,6 +63,9 @@ h3{font-size:18px;margin:26px 0 6px}
 .tag.see{background:#dcf1e3;color:var(--green)}
 .tag.check{background:var(--mark);color:var(--ink)}
 .none{color:var(--red)}
+.warn{background:var(--mark);padding:10px 12px;border-radius:6px}
+.tickline{display:flex;gap:10px;align-items:flex-start;margin:12px 0}
+.tickline input{flex:none;margin-top:1px}
 .quick{display:flex;gap:8px;width:100%;margin-top:4px}
 .quick button{flex:1}
 .pager{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;padding:18px 0}
@@ -110,7 +114,7 @@ dialog::backdrop{background:rgba(24,38,77,.55)}
 }
 </style></head><body>
 <header><div class="wrap"><h1>Janata Pharmacy</h1><div id="asof">Loading the stock list</div>
-<nav id="nav" hidden><button data-v="medicines">Medicines</button><button data-v="companies">Companies</button><button data-v="types">Types</button><button data-v="discounts">Discounts</button></nav></div></header>
+<nav id="nav" hidden><button data-v="medicines">Medicines</button><button data-v="companies">Companies</button><button data-v="types">Types</button><button data-v="discounts">Discounts</button><button data-v="asked">Asked for</button></nav></div></header>
 <main class="wrap" id="app" hidden>
 
 <section id="medicines">
@@ -152,6 +156,12 @@ dialog::backdrop{background:rgba(24,38,77,.55)}
 <h3>Which discount is used</h3>
 <p>The narrowest one. A medicine's own discount comes first, then its first word, then type and company together, then company, then type, then all medicines. Set 0% on something to keep it at full MRP.</p>
 <p>Baby milk, baby food and feeding bottles always stay at MRP, because the law does not allow offers on them.</p>
+</section>
+
+<section id="asked" hidden>
+<h2>Asked for</h2>
+<p class="soft">What people typed on WhatsApp that the bot could not find for them. Use it to decide what to stock or show. Phone numbers are not kept, and entries go away after 90 days.</p>
+<div id="askedList"></div>
 </section>
 </main>
 <div id="picked" hidden><div class="wrap"><b id="pickedN"></b><button id="pShow">Show</button><button id="pHide">Hide</button><button id="pDisc">Discount</button><button id="pClear">Clear</button></div></div>
@@ -218,11 +228,13 @@ function save(work, done) {
   });
 }
 function sendShown(names, show) {
-  return api("/shop/show", { names: names, show: show }).then(function (d) { D.approvals = d.approvals; });
+  // Every path that shows a medicine outside the safe lists asks about the Rx mark first.
+  return api("/shop/show", { names: names, show: show, packChecked: show === true }).then(function (d) { D.approvals = d.approvals; D.checked = d.checked; });
 }
 function setShown(names, show, done) {
-  var before = [[true, []], [false, []], [null, []]];
-  names.forEach(function (n) { var c = choice(n); before[c === true ? 0 : c === false ? 1 : 2][1].push(n); });
+  var before = [[true, []], [false, []], [null, []]], at = {};
+  D.items.forEach(function (it, i) { at[it[0]] = i; });
+  names.forEach(function (n) { var c = choice(n); before[c === true && (has(D.checked, n) || !needsPack(at[n])) ? 0 : c === false ? 1 : 2][1].push(n); });
   save(function () { return sendShown(names, show); }, function () {
     if (done) done();
     toast((names.length === 1 ? names[0] : meds(names.length)) + (show ? " can be seen by customers" : " hidden from customers"), false, function () {
@@ -240,8 +252,34 @@ function setDiscount(body, text, done) {
 
 function company(i) { var c = D.items[i][1]; return c >= 0 ? D.companies[c] : ""; }
 function choice(name) { return has(D.approvals, name) ? D.approvals[name] : null; }
-function isShown(i) { var c = choice(D.items[i][0]); return c !== null ? c : D.everyday.has(i) || (D.showSuggested && D.suggested.has(i)); }
-function needsCheck(i) { return D.suggested.has(i) && choice(D.items[i][0]) === null; }
+// Same rules as rules.js on the server, which has the last word.
+function needsPack(i) { return !D.suggested.has(i) && !D.everyday.has(i); }
+function isShown(i) {
+  var name = D.items[i][0], c = choice(name);
+  if (D.never.has(i)) return false;
+  return c !== null ? c && (!needsPack(i) || has(D.checked, name)) : D.everyday.has(i) || (D.showSuggested && D.suggested.has(i));
+}
+function needsCheck(i) {
+  var name = D.items[i][0], c = choice(name);
+  if (D.never.has(i)) return false;
+  return needsPack(i) ? c === true && !has(D.checked, name) : c === null && D.suggested.has(i);
+}
+var NEVER = { baby: ["Never shown, baby item", "Baby milk, baby food and feeding bottles are never shown on WhatsApp. The law does not allow promoting them."],
+  injection: ["Never shown, injection", "Injections are never shown on WhatsApp."],
+  device: ["Never shown, device", "Bandages, thermometers, test kits and other devices are never shown. WhatsApp does not allow businesses to sell them there."] };
+function askPack(name, done) {
+  openDialog(function (s) {
+    add(s, el("h2", "", "Check the pack first"), el("p", "", name),
+      el("p", "warn", "Look at the box or strip. Does it say Rx, Schedule H, Schedule H1 or Schedule X anywhere?"));
+    add(s, add(el("div", "two"), button("No, show it", "good", function () { setShown([name], true, done); }),
+      button("Yes, hide it", "bad", function () { setShown([name], false, done); })));
+    add(s, el("p", "soft", "If you don't have a pack to look at, leave it hidden for now."), add(el("div", "foot"), button("Cancel", "", done)));
+  });
+}
+function showMedicine(i, done) {
+  var name = D.items[i][0];
+  if (needsPack(i) && !isShown(i)) askPack(name, done); else setShown([name], true, done);
+}
 function numberIn(input) {
   var v = input.value.trim(), n = Number(v);
   if (v === "" || !isFinite(n) || n < 0) { toast("Type a number first", true); input.focus(); return null; }
@@ -367,11 +405,11 @@ function row(i) {
   r.appendChild(add(open, left, price));
 
   var st = el("div", "state"), c = choice(name);
-  st.appendChild(needsCheck(i) ? el("span", "tag check", D.showSuggested ? "To check, customers see it" : "To check")
-    : el("span", isShown(i) ? "tag see" : "tag", isShown(i) ? "Customers see this" : D.injection.has(i) ? "Hidden, injection" : "Hidden"));
+  st.appendChild(needsCheck(i) ? el("span", "tag check", isShown(i) ? "To check, customers see it" : "To check, hidden")
+    : el("span", isShown(i) ? "tag see" : "tag", isShown(i) ? "Customers see this" : D.never.has(i) ? NEVER[D.blocked[i]][0] : "Hidden"));
   if (!it[2]) st.appendChild(el("span", "none", "Out of stock"));
   if (needsCheck(i) && S.st === "check") {
-    st.appendChild(add(el("div", "quick"), button("Show", "", function () { setShown([name], true); }), button("Hide", "", function () { setShown([name], false); })));
+    st.appendChild(add(el("div", "quick"), button("Show", "", function () { showMedicine(i, closeDialog); }), button("Hide", "", function () { setShown([name], false); })));
   }
   return add(r, st);
 }
@@ -431,12 +469,15 @@ function openMedicine(i) {
     add(s, el("h2", "", name), el("div", "soft", (company(i) || "No company") + ", " + D.types[D.type[i]].toLowerCase()),
       el("div", "", (it[3] > 0 ? "MRP " + range(it[3], it[4]) : "No MRP in Marg") + (it[2] ? ", in stock" : ", out of stock")));
     add(s, el("h3", "", "Can customers see this on WhatsApp?"));
-    add(s, add(el("div", "two"),
-      button("Show", isShown(i) ? "good" : "", function () { setShown([name], true, again); }),
-      button("Hide", c === false ? "bad" : "", function () { setShown([name], false, again); })));
-    s.appendChild(el("p", "soft", D.injection.has(i) ? "This looks like an injection. Keep it hidden."
-      : c === null && D.everyday.has(i) ? "Everyday item, so customers see it unless you hide it."
-      : "Show it only if it can be sold without a prescription." + (needsCheck(i) ? " You have not chosen yet." : c === null ? " It stays hidden until you choose." : "")));
+    if (D.never.has(i)) s.appendChild(el("p", "", NEVER[D.blocked[i]][1]));
+    else {
+      add(s, add(el("div", "two"),
+        button("Show", isShown(i) ? "good" : "", function () { showMedicine(i, again); }),
+        button("Hide", c === false ? "bad" : "", function () { setShown([name], false, again); })));
+      s.appendChild(el("p", "soft", c === null && D.everyday.has(i) ? "Everyday item, so customers see it unless you hide it."
+        : needsCheck(i) && needsPack(i) ? "You chose Show earlier. It stays hidden until you check the pack for an Rx mark. Press Show to do that."
+        : "Show it only if it can be sold without a prescription." + (needsCheck(i) ? " You have not chosen yet." : c === null ? " It stays hidden until you choose." : "")));
+    }
 
     s.appendChild(el("h3", "", "Discount on this medicine"));
     if (D.infant.has(i)) s.appendChild(el("p", "", "Baby milk, baby food and feeding bottles must stay at MRP. The law does not allow offers on them."));
@@ -483,19 +524,27 @@ function pickedNames(skip) {
 function clearPicked() { picked.clear(); closeDialog(); draw(); }
 $("pClear").onclick = function () { picked.clear(); draw(); };
 $("pShow").onclick = function () {
-  var many = picked.size > 1, names = pickedNames(many ? D.injection : null), left = picked.size - names.length;
+  var names = pickedNames(D.never), left = picked.size - names.length;
+  var packs = Array.from(picked).filter(function (i) { return !D.never.has(i) && needsPack(i) && !isShown(i); }).length;
   openDialog(function (s) {
     if (!names.length || names.length > D.maxShow) {
-      add(s, el("h2", "", names.length ? "Select " + D.maxShow + " or fewer to show" : "These are all injections"),
+      add(s, el("h2", "", names.length ? "Select " + D.maxShow + " or fewer to show" : "These can never be shown"),
         el("p", "", names.length ? "You have " + count(names.length) + " selected. Customers must only see what is sold without a prescription, so show them in batches small enough to read."
-          : "Open an injection by itself to change it."), button("Close", "main", closeDialog));
+          : "Baby food, injections, bandages and devices stay hidden on WhatsApp."), button("Close", "main", closeDialog));
       return;
     }
     add(s, el("h2", "", "Show " + meds(names.length) + " to customers?"),
-      el("p", "", "Read the names. Anything that needs a prescription must stay hidden." + (left ? " " + count(left) + " injections are left out." : "")));
-    var box = el("div", "soft"); box.style.cssText = "max-height:38vh;overflow:auto;border:1px solid var(--rule);padding:8px 12px";
+      left ? el("p", "", count(left) + " are left out, because baby food, injections, bandages and devices are never shown.") : null);
+    var box = el("div", "soft"); box.style.cssText = "max-height:34vh;overflow:auto;border:1px solid var(--rule);padding:8px 12px";
     names.forEach(function (n) { box.appendChild(el("div", "", n)); });
-    add(s, box, add(el("div", "foot"), button("Cancel", "", closeDialog), button("Show " + count(names.length), "good", function () { setShown(names, true, clearPicked); })));
+    s.appendChild(box);
+    var go = button("Show " + count(names.length), "good", function () { setShown(names, true, clearPicked); });
+    if (packs) {
+      var tick = el("input"); tick.type = "checkbox"; go.disabled = true;
+      tick.onchange = function () { go.disabled = !tick.checked; };
+      s.appendChild(add(el("label", "tickline warn"), tick, el("span", "", "I checked every pack. None of them says Rx, Schedule H, Schedule H1 or Schedule X.")));
+    }
+    add(s, add(el("div", "foot"), button("Cancel", "", closeDialog), go));
   });
 };
 $("pHide").onclick = function () {
@@ -616,15 +665,36 @@ $("dForm").onsubmit = function (e) {
   setDiscount({ scope: sc, key: k, pct: pct }, "Discount saved", function () { $("dPct").value = ""; $("dBrand").value = ""; drawForm(); });
 };
 
+/* Asked for */
+function drawAsked() {
+  var box = $("askedList"), m = D.missed, terms = Object.keys(m).sort(function (a, b) { return m[b].n - m[a].n || m[b].last - m[a].last; });
+  box.textContent = "";
+  if (!terms.length) { box.appendChild(el("p", "empty", "Nothing yet. When a customer asks for something the bot can't find, it appears here.")); return; }
+  terms.forEach(function (t) {
+    var w = words(t), n = 0, line = el("div", "group");
+    D.text.forEach(function (x) { if (w.every(function (y) { return x.indexOf(y) !== -1; })) n++; });
+    var when = new Date(m[t].last).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short" });
+    var what = "Asked " + (m[t].n === 1 ? "once" : count(m[t].n) + " times") + ", last on " + when + ". " +
+      (n ? meds(n) + " in Marg " + (n === 1 ? "matches" : "match") + "." : "Nothing like it in Marg.");
+    var actions = el("div", "pct");
+    if (n) actions.appendChild(button("See " + (n === 1 ? "it" : "them"), "", function () { go(Object.assign({}, BLANK, { q: t })); window.scrollTo(0, 0); }));
+    actions.appendChild(button("Remove", "", function () {
+      save(function () { return api("/shop/missed", { key: t }).then(function (d) { D.missed = d.missed; }); }, function () { toast("Removed"); });
+    }));
+    add(box, add(line, el("b", "name", t), el("span", "soft", what), actions));
+  });
+}
+
 /* Drawing */
 function draw() {
   $("medicines").hidden = S.v !== "medicines";
   $("groups").hidden = S.v !== "companies" && S.v !== "types";
   $("discounts").hidden = S.v !== "discounts";
+  $("asked").hidden = S.v !== "asked";
   Array.prototype.forEach.call($("nav").children, function (b) {
     if (b.dataset.v === S.v) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
   });
-  if (S.v === "medicines") drawMedicines(); else if (S.v === "discounts") drawDiscounts(); else drawGroups();
+  if (S.v === "medicines") drawMedicines(); else if (S.v === "discounts") drawDiscounts(); else if (S.v === "asked") drawAsked(); else drawGroups();
   var bar = S.v === "medicines" && picked.size > 0;
   $("picked").hidden = !bar;
   document.body.classList.toggle("picking", bar);
@@ -652,7 +722,8 @@ fold();
 
 api("/shop/data").then(function (d) {
   D = d;
-  ["suggested", "everyday", "injection", "infant"].forEach(function (f) { D[f] = new Set(d[f]); });
+  ["suggested", "everyday", "infant"].forEach(function (f) { D[f] = new Set(d[f]); });
+  D.never = new Set(Object.keys(d.blocked).map(Number));
   D.text = d.items.map(function (it, i) { return it[0].toUpperCase() + " " + company(i).toUpperCase(); });
   var companies = Array.from(new Set(d.items.map(function (it, i) { return company(i); }))).filter(Boolean).sort();
   $("co").appendChild(new Option("All companies", "")); $("type").appendChild(new Option("All types", ""));

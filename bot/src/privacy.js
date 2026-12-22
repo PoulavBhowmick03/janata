@@ -13,6 +13,8 @@ What we store
 Your WhatsApp number, whether you said you are 18 or older, and whether you asked us to stop.
 If you ask about a product before answering the age question, we keep that message (up to 200
 characters) until you answer. These records expire 365 days after they last change.
+If we cannot find a product, we keep the words you searched for, without your number, for up to
+90 days, so the shop knows what people need.
 We do not build a chat history. Technical error logs may briefly contain details of a failed reply.
 
 Who processes it

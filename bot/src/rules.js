@@ -7,7 +7,14 @@ import { norm } from "./search.js";
 const INFANT = new RegExp("(^|[\\s(])(CERELAC|NESTUM|CEREGROW|LACTOGEN|NAN(?=\\s|$)|PRENAN|NANPRO|NANGROW|LACTOGROW|" +
   "APTAGROW|DEXOLAC|SIMILAC|ISOMIL|ENFAMIL|ENFAGROW|APTAMIL|LACTODEX|FAREX|NUSOBEE|ZERODAC|NEOCATE|SIMYL|" +
   "FEEDER|FEEDING BOTTLE|NIPPLE|TEAT(?=\\s|$)|INFANT FORMULA)");
-const INJECTION = /(^|\s)(INJ|VIAL|AMP|VACCINE|INFUSION)(?=[\s.]|$)/;
+const INJECTION = new RegExp("(^|\\s)(INJ|INJECTION|VIAL|AMP|VACCINE|INFUSION|CARTR?IDGE|PENFILL|SOLOSTAR|FLEXPEN|KWIKPEN|\\d{2,}U)(?=[\\s.]|$)|" +
+  "ACTRAPID|MIXTARD|INSUGEN|LUPISULIN|BASUGINE|BASALOG|LANTUS|HUMALOG|NOVORAPID|NOVOMIX|HUMINSULIN|INSULIN");
+// Bandages, thermometers, test kits and other devices. Meta names these as products a business
+// may not sell on WhatsApp.
+const DEVICE = new RegExp("BAND ?AID|BANDAGE|HANSAPLAST|LEUKOPLAST|MICROPORE|PLASTER|CR[AE]PE|GAUZE|COTTON(?! BUDS)|SYRING|NEEDLE|" +
+  "BD GLIDE|GLOVES|MASK|CATHETER|UROBAG|BEDPAN|KNEE ?CAP|SLING|TENNIS ?ELBOW|BRACE|TYNOR|\\bBELT|STOCKINET|MATTRESS|" +
+  "HOT (BAG|PAD)|THERMOM|SPHYGMO|BLOOD PRES|OXIMETER|WEIGHT SCALE|ACCU ?CHEK|ACCUSURE|LANCETS?(?! TAB)|TEST STRIP|" +
+  "PREGNANCY|PREGA ?NEWS|PREGAMONTH|I KNOW|ACCURATE (ADVANCE|PREG)|NEBULI|SPACER|REVOLIZER|LUPIHALER|ROTAHALER|COLLECTION POT");
 
 export const isInfantProduct = (name) => INFANT.test(name);
 // Everyday goods that are not medicines, by brand. Customers see these unless the owner hides
@@ -23,6 +30,13 @@ const EVERYDAY = new RegExp("^(JOHNSONS? |PAMPERS |LIFE?FREE |KARE IN |NOT ?OUT 
 export const isEveryday = (name) => EVERYDAY.test(name) && !isInfantProduct(name);
 
 export const isInjection = (name) => INJECTION.test(name);
+
+// Why a product can never be shown to customers, or "" when the owner may choose.
+export function blockedReason(name) {
+  if (isInfantProduct(name)) return "baby";
+  if (isInjection(name)) return "injection";
+  return DEVICE.test(name) ? "device" : "";
+}
 
 export const MAX_DISCOUNT = 80;
 
@@ -57,8 +71,13 @@ export function typeOf(name) {
 
 // The owner's own choice always wins. Until he has chosen, everyday goods are shown, a suggested
 // medicine is shown only while showSuggested is on (testing), and everything else stays hidden.
-export function isShown(name, approvals, suggested, showSuggested) {
-  if (Object.hasOwn(approvals, name)) return approvals[name] === true;
+// A medicine outside those lists also needs his word that the pack has no Rx mark ("checked").
+export const needsPackCheck = (name, suggested) => !suggested.has(name) && !isEveryday(name);
+export function isShown(name, { approvals, checked }, suggested, showSuggested) {
+  if (blockedReason(name)) return false;
+  if (Object.hasOwn(approvals, name)) {
+    return approvals[name] === true && (checked[name] === true || !needsPackCheck(name, suggested));
+  }
   return isEveryday(name) || (showSuggested && suggested.has(name));
 }
 

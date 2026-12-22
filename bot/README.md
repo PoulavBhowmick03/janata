@@ -4,7 +4,10 @@ A Cloudflare Worker that answers "is X in stock?" on WhatsApp, for the items the
 
 What it does:
 - Asks every new person to confirm they are 18 or older before naming any medicine.
-- Tells customers only about items the owner ticked on `/shop` (while `SHOW_SUGGESTED` is `"1"`, the unchecked test list in `otc.js` shows too).
+- Tells customers only about everyday goods and items the owner showed on `/shop` (while `SHOW_SUGGESTED` is `"1"`, the unchecked test list in `otc.js` shows too).
+- Never shows baby food, feeding bottles, injections, bandages or devices, whatever is ticked (`blockedReason` in `rules.js`). Anything else outside the safe lists needs the owner to confirm the pack has no Rx or Schedule H, H1 or X mark.
+- Asks for the brand when there are many matches, and lists several products in one line each.
+- Keeps product words that found nothing (no phone number, 90 days) for the owner's "Asked for" page.
 - Shows MRP, plus the shop price when the owner has set a discount. Never on baby milk, baby food or feeding bottles (IMS Act 1992).
 - Answers questions about timings (open now or not), address, delivery, payment, returns and discounts with fixed text. No AI writes replies.
 - Understands several products in one message, groups ("sanitary pads"), price limits ("under 300"), "cheapest", and Show more.
