@@ -219,6 +219,11 @@ function lookUp(q, stock) {
   const words = cleanQuery(q);
   if (!words) return { found: [], fuzzy: false };
   let res = search(index, words, 200);
+  // A short first word must be a whole word, or "pan d" finds diaper pants.
+  const first = words.split(" ")[0];
+  if (/^[A-Z]{1,3}$/.test(first)) {
+    res.hits = res.hits.filter((h) => norm(doc.items[h.i][0]).split(" ").includes(first));
+  }
   if (!res.hits.length) {
     // "dettol bhalo ta": keep only words that are exactly a brand we can talk about.
     const brands = new Set(doc.items.map((it) => norm(it[0]).split(" ")[0]));

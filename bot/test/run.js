@@ -409,7 +409,8 @@ check("product names are readable", ["4 QUIN BROM EYE DROP 1", "TELMA AM TAB 15"
   const talk = [["how much is dettol", /In stock/], ["how much crocin should i take", /medical advice/], ["medicine for fever", /medical advice/],
     ["do you deliver?", /don't deliver/], ["can i pay by upi", /at the shop/], ["can i return it", /returns/], ["who are you", /automated/],
     ["thank you", /welcome/], ["any discount?", /MRP, discount/], ["do i need a prescription for pan 40", /ask the pharmacist/],
-    ["he took an overdose", /112/], ["are you open on sunday", /call before you come/], ["ডেটল", /English letters/]];
+    ["he took an overdose", /112/], ["are you open on sunday", /call before you come/], ["ডেটল", /English letters/], ["pan d under 500", /couldn't find/],
+    ["vim", /Vim Dish/], ["eno", /Eno/i]];
   const wrong = [];
   for (const [q, want] of talk) { const got = await a(q); if (!want.test(got)) wrong.push(q + " -> " + got); }
   check("everyday questions get the right kind of answer", !wrong.length, wrong.join("\n"));
