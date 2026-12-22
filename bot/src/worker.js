@@ -9,6 +9,7 @@
 import { decide, answer, cleanQuery, otcSubset, makeStock, adviceReply } from "./bot.js";
 import OTC from "../otc.js";
 import { PRIVACY } from "./privacy.js";
+import { handlePrices, readDecisions } from "./prices.js";
 
 const STOCK_KEY = "otc_stock";
 const USER_TTL = 365 * 24 * 3600;
@@ -31,6 +32,9 @@ export default {
     if (url.pathname === "/webhook" && request.method === "GET") return verifySubscription(url, env);
     if (url.pathname === "/webhook" && request.method === "POST") return receive(request, env, ctx);
     if (url.pathname === "/privacy") return new Response(PRIVACY, { headers: { "Content-Type": "text/plain; charset=utf-8" } });
+    if (url.pathname === "/prices" || url.pathname.startsWith("/prices/")) {
+      return handlePrices(request, env, ctx, OTC.items, () => refreshStock(env));
+    }
     if (url.pathname === "/") return new Response("Janata Pharmacy WhatsApp bot is running.\n");
     return new Response("Not found\n", { status: 404 });
   },
@@ -163,7 +167,9 @@ export async function refreshStock(env) {
   const res = await fetch(env.CATALOGUE_URL, { headers: { "Cache-Control": "no-cache" } });
   if (!res.ok) throw new Error("catalogue fetch failed: " + res.status);
   const catalogue = await res.json();
-  const subset = otcSubset(catalogue, OTC.items);
+  // Anything the owner marked "do not show" on /prices is left out.
+  const decisions = await readDecisions(env);
+  const subset = otcSubset(catalogue, OTC.items.filter((n) => decisions.get(n)?.ok !== false));
   await env.STATE.put(STOCK_KEY, JSON.stringify(subset));
   stockCache = { at: Date.now(), stock: makeStock(subset) };
   return subset;
