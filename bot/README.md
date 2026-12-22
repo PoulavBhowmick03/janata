@@ -15,7 +15,7 @@ What it does:
 
 1. **Cloudflare**: sign up at https://dash.cloudflare.com (free plan).
    Workers & Pages > Create application > Import a repository > GitHub > `PoulavBhowmick03/janata`.
-   - Project name: `janata-bot` (must match `name` in `wrangler.jsonc`)
+   - Project name: `janata` (must match `name` in `wrangler.jsonc`)
    - Root directory: `bot`
    - Deploy command: `npx wrangler deploy`
    - After it deploys: Settings > Build > Build watch paths: include `bot/*`, so stock updates from the shop PC don't rebuild the bot.
@@ -27,7 +27,7 @@ What it does:
    - `PHONE_NUMBER_ID`: the test number's Phone number ID (optional but recommended)
    - `ANTHROPIC_API_KEY`: optional
 3. **Meta webhook**: app dashboard > WhatsApp > Configuration > Webhook.
-   Callback URL: `https://janata-bot.<your-subdomain>.workers.dev/webhook`, Verify token: the same `VERIFY_TOKEN`.
+   Callback URL: `https://janata.bpoulav.workers.dev/webhook`, Verify token: the same `VERIFY_TOKEN`.
    Then subscribe to the `messages` field.
 4. Fill `SHOP_PHONE`, `SHOP_HOURS` and `SHOP_ADDRESS` in `wrangler.jsonc` (or as dashboard variables).
 

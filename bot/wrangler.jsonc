@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "janata-bot",
+  "name": "janata",
   "main": "src/worker.js",
   "compatibility_date": "2026-12-01",
   // KV for each person's 18+ answer and the OTC-only stock list. No id: Wrangler
