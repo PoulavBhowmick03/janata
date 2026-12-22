@@ -8,7 +8,7 @@
 // Secrets (set in the Cloudflare dashboard, never in this repo):
 //   WHATSAPP_TOKEN, APP_SECRET, VERIFY_TOKEN, ADMIN_KEY, SYNC_KEY,
 //   optional TESTER_NUMBERS and ANTHROPIC_API_KEY
-import { decide, answer, cleanQuery, adviceReply } from "./bot.js";
+import { decide, answer, adviceReply, topicReply } from "./bot.js";
 import { PRIVACY } from "./privacy.js";
 import { handleShop, shopStub } from "./dashboard.js";
 
@@ -130,13 +130,14 @@ async function handleMessage(msg, phoneId, env) {
   let replies = result.replies;
   if (result.query) {
     const tester = isTester(env, to);
-    const ask = (queries) => askShop(env, { queries, original: result.query, tester, shop });
-    let res = await ask([cleanQuery(result.query)]);
+    const ask = (queries) => askShop(env, { queries, original: result.query, tester, shop, from: result.from });
+    let res = await ask([result.query]);
     if (res.notFound && env.ANTHROPIC_API_KEY) {
       const names = await extractNames(result.query, env);
       if (names.advice) res = { replies: [adviceReply(shop)] };
+      else if (names.topic) res = { replies: [topicReply(names.topic, shop, new Date(), result.query)] };
       else if (names.products.length) {
-        const again = await ask(names.products.map(cleanQuery));
+        const again = await ask(names.products);
         if (!again.notFound) res = again;
       }
     }
@@ -154,6 +155,13 @@ async function send(env, phoneId, to, m) {
       type: "button",
       body: { text: m.body },
       action: { buttons: m.buttons.map((b) => ({ type: "reply", reply: { id: b.id, title: b.title } })) },
+    };
+  } else if (m.kind === "list") {
+    payload.type = "interactive";
+    payload.interactive = {
+      type: "list",
+      body: { text: m.body },
+      action: { button: m.button, sections: [{ title: "Everyday items", rows: m.rows }] },
     };
   } else {
     payload.type = "text";
@@ -186,7 +194,7 @@ async function askShop(env, question) {
 // (Bengali or Hindi script, long sentences). It only extracts names. Replies are never
 // written by the model, so it cannot give medical advice.
 export async function extractNames(message, env) {
-  const none = { products: [], advice: false };
+  const none = { products: [], advice: false, topic: null };
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 8000);
   try {
@@ -204,7 +212,8 @@ export async function extractNames(message, env) {
         system: "You read WhatsApp messages sent to an Indian pharmacy, in English, Hindi, Bengali or a mix, " +
           "in any script. Reply with JSON only: {\"products\": [brand or product names in English letters, " +
           "as they would be printed on the pack], \"advice\": true if the person asks about doses, symptoms, " +
-          "safety, which medicine to take, or prescriptions, else false}. Never add products the person did not name.",
+          "safety or which medicine to take, else false, \"topic\": one of \"info\" (timings, address, phone), \"delivery\", " +
+          "\"payment\", \"returns\", \"prescription\", \"person\" if they ask only about that, else null}. Never add products the person did not name.",
         messages: [{ role: "user", content: String(message).slice(0, 300) }],
       }),
     });
@@ -217,6 +226,7 @@ export async function extractNames(message, env) {
     return {
       products: Array.isArray(parsed.products) ? parsed.products.filter((p) => typeof p === "string").slice(0, 3) : [],
       advice: parsed.advice === true,
+      topic: ["info", "delivery", "payment", "returns", "prescription", "person"].includes(parsed.topic) ? parsed.topic : null,
     };
   } catch (e) {
     return none;

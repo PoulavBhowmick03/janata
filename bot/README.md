@@ -6,6 +6,8 @@ What it does:
 - Asks every new person to confirm they are 18 or older before naming any medicine.
 - Tells customers only about items the owner ticked on `/shop` (while `SHOW_SUGGESTED` is `"1"`, the unchecked test list in `otc.js` shows too).
 - Shows MRP, plus the shop price when the owner has set a discount. Never on baby milk, baby food or feeding bottles (IMS Act 1992).
+- Answers questions about timings (open now or not), address, delivery, payment, returns and discounts with fixed text. No AI writes replies.
+- Understands several products in one message, groups ("sanitary pads"), price limits ("under 300"), "cheapest", and Show more.
 - Sends questions about doses, symptoms, safety and prescriptions to the pharmacist (phone or visit).
 - Refuses photos (often prescriptions) and never takes orders or payments.
 - Optional AI step (Claude) to read Bengali or Hindi script. It only pulls out product names; it never writes replies.

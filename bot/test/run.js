@@ -3,7 +3,7 @@
 import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import worker, { Shop } from "../src/worker.js";
-import { prettyName } from "../src/bot.js";
+import { openLine, prettyName } from "../src/bot.js";
 import { isEveryday, isInfantProduct, shopPrices, emptyDiscounts } from "../src/rules.js";
 
 const CATALOGUE = readFileSync(process.argv[2] || new URL("../../catalogue.json", import.meta.url), "utf8");
@@ -389,6 +389,38 @@ const row = (name) => catalogue.items.find((i) => i[0] === name);
 
 check("product names are readable", ["4 QUIN BROM EYE DROP 1", "TELMA AM TAB 15", "EOFIL FORTE TAB X 10`S", "ELECTRAL POWDER 21.8GM X 30"].map(prettyName).join("|") ===
   "4 Quin Brom Eye Drop|Telma AM Tab 15|Eofil Forte Tab X 10'S|Electral Powder 21.8gm X 30");
+
+{
+  const who = "977777777777";
+  await say(who, "hi");
+  const hello = (await tap(who, "age_yes", "Yes, I'm 18+"))[0];
+  check("welcome comes with a list of everyday items", hello.body.interactive.type === "list" &&
+    hello.body.interactive.action.sections[0].rows.length === 10 && hello.body.interactive.action.button.length <= 20 &&
+    hello.body.interactive.action.sections[0].rows.every((r) => r.title.length <= 24));
+  const a = (q) => ask(q, who);
+  const two = await a("dettol and boroline");
+  check("two products in one message are both answered", /Dettol/.test(two) && /Boroline/.test(two), two);
+  const mixed = await a("dettol, azithral 500");
+  check("a product we can't discuss is named as not found, without stock or price", /Dettol/.test(mixed) && /couldn't find "azithral 500"/.test(mixed));
+  check("words customers use find the right products", /Whisper|Stayfree|Sofy|Carefree/.test(await a("sanitary pads")) &&
+    /Pampers/.test(await a("baby diapers size L")) && /Sensodyne/.test(await a("toothpaste")) && /Ensure|Horlicks/.test(await a("health drinks")));
+  const under = [...(await a("horlicks under 300")).matchAll(/Discounted Price: \*.*?₹([\d.]+)\*/g)].map((m) => Number(m[1]));
+  check("a price limit is respected, even for the dearest batch", under.length > 0 && under.every((n) => n <= 300), under.join());
+  const talk = [["how much is dettol", /In stock/], ["how much crocin should i take", /medical advice/], ["medicine for fever", /medical advice/],
+    ["do you deliver?", /don't deliver/], ["can i pay by upi", /at the shop/], ["can i return it", /returns/], ["who are you", /automated/],
+    ["thank you", /welcome/], ["any discount?", /MRP, discount/], ["do i need a prescription for pan 40", /ask the pharmacist/],
+    ["he took an overdose", /112/], ["are you open on sunday", /call before you come/], ["ডেটল", /English letters/]];
+  const wrong = [];
+  for (const [q, want] of talk) { const got = await a(q); if (!want.test(got)) wrong.push(q + " -> " + got); }
+  check("everyday questions get the right kind of answer", !wrong.length, wrong.join("\n"));
+  const first = (await say(who, "whisper"))[0].body.interactive;
+  const id = first.action.buttons[0].reply.id;
+  const next = bodyOf((await tap(who, id, "Show more"))[0]);
+  check("Show more gives the next five", /Showing 1 to 5/.test(first.body.text) && /Showing 6 to 10/.test(next) && first.body.text.length <= 1024 && id.length <= 256);
+  const at = (utc) => openLine("10:30 am to 2:30 pm and 4:30 pm to 11 pm", new Date("2026-12-22T" + utc + ":00Z"));
+  check("open or closed is worked out in Indian time", /open now, until 2:30 pm/.test(at("06:00")) && /open at 4:30 pm/.test(at("10:00")) &&
+    /open now, until 11 pm/.test(at("17:29")) && /10:30 am tomorrow/.test(at("17:30")) && /open at 10:30 am\./.test(at("20:00")));
+}
 
 const failed = results.filter(([, ok]) => !ok);
 console.log(`\n${results.length - failed.length}/${results.length} passed`);

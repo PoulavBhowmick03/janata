@@ -100,7 +100,7 @@ export class Shop {
     return cache.shown;
   }
 
-  async reply({ queries, original, tester, shop }) {
+  async reply({ queries, original, tester, shop, from }) {
     const stock = await this.stock(tester === true);
     const discounts = await this.discounts();
     const priceOf = (it, companies) => {
@@ -108,7 +108,7 @@ export class Shop {
       const p = shopPrices(it[0], company, it[3], it[4], discounts);
       return p && [...p, ruleFor(it[0], company, discounts).pct ?? null];
     };
-    return answer(queries, stock, shop, original, priceOf);
+    return answer(queries, stock, shop, original, priceOf, Number(from) || 0);
   }
 
   // [low, high, which rule] by position in `items`, only for products that have a discount.
