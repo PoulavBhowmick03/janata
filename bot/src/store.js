@@ -103,7 +103,11 @@ export class Shop {
   async reply({ queries, original, tester, shop }) {
     const stock = await this.stock(tester === true);
     const discounts = await this.discounts();
-    const priceOf = (it, companies) => shopPrices(it[0], it[1] >= 0 ? companies[it[1]] : "", it[3], it[4], discounts);
+    const priceOf = (it, companies) => {
+      const company = it[1] >= 0 ? companies[it[1]] : "";
+      const p = shopPrices(it[0], company, it[3], it[4], discounts);
+      return p && [...p, ruleFor(it[0], company, discounts).pct ?? null];
+    };
     return answer(queries, stock, shop, original, priceOf);
   }
 

@@ -277,12 +277,14 @@ const row = (name) => catalogue.items.find((i) => i[0] === name);
   await set({ scope: "item", key: "PAN 40MG TAB 20", price: 200 });
   const item = await line();
   check("discount order: all, then company, then brand, then the medicine itself",
-    all.includes("Our price: *₹231.35") && co.includes("Our price: *₹226.2") && brand.includes("Our price: *₹218.49") && item.includes("Our price: *₹200"),
+    all.includes("Discounted Price: *₹231.35") && co.includes("Discounted Price: *₹226.2") && brand.includes("Discounted Price: *₹218.49") && item.includes("Discounted Price: *₹200"),
     [all, co, brand, item].join("\n"));
   await set({ scope: "item", key: "PAN 40MG TAB 20", pct: 0 });
-  check("0% on one medicine means plain MRP for it", !(await line()).includes("Our price"));
+  check("reply lists MRP, discount and discounted price", brand === "*Pan 40mg Tab 20*\n✅ In stock\nMRP: ₹257.05\nDiscount: 15%\nDiscounted Price: *₹218.49*" &&
+    item.includes("Discount: 22.1%"), brand + "\n" + item);
+  check("0% on one medicine means plain MRP for it", !(await line()).includes("Discounted Price"));
   for (const b of [{ scope: "item", key: "PAN 40MG TAB 20" }, { scope: "brand", key: "PAN" }, { scope: "company", key: company }]) await set(b);
-  check("removing rules falls back to the shop discount", (await line()).includes("Our price: *₹231.35"));
+  check("removing rules falls back to the shop discount", (await line()).includes("Discounted Price: *₹231.35"));
   const refused = await Promise.all([
     set({ scope: "item", key: "PAN 40MG TAB 20", price: 300 }),
     set({ scope: "all", pct: 95 }),
@@ -324,7 +326,7 @@ const row = (name) => catalogue.items.find((i) => i[0] === name);
   const direct = await owner("/shop/discount", { scope: "item", key: baby, pct: 5 });
   const b = block(reply, baby);
   check("baby milk never shows a discount, even with a shop-wide one",
-    b && /MRP/.test(b) && !/Our price/.test(b) && direct.status === 400, b);
+    b && /MRP/.test(b) && !/Discounted Price/.test(b) && direct.status === 400, b);
   check("baby items recognised, ordinary ones not",
     ["CERELAC STAGE 1 RICE 1", "NANPRO 2 400GM REFIL 1", "NAN LO LAC INFANT FORMULA 1", "MORISON FEEDER 125ML 1"].every(isInfantProduct) &&
     !["CALSTAGE TAB 10", "NANDROLONE TAB", "DETTOL LIQUID 60ML 1", "PAN 40MG TAB 20"].some(isInfantProduct));

@@ -65,6 +65,14 @@ export function prettyName(name) {
     });
 }
 
+// A fixed price has no percentage of its own, so it is worked out from the MRP. Rounded down, so
+// the discount is never overstated. Batches with different MRPs can give a range.
+function discountText(it, ours) {
+  if (ours[2] !== null && ours[2] !== undefined) return `${ours[2]}%`;
+  const [a, b] = [0, 1].map((k) => Math.floor((1 - ours[k] / it[3 + k]) * 1000 + 1e-6) / 10).sort((x, y) => x - y);
+  return a === b ? `${a}%` : `${a}% to ${b}%`;
+}
+
 export function cleanQuery(text) {
   const toks = norm(text).split(" ").filter(Boolean)
     .map((t) => SYNONYMS[t] || t)
@@ -120,7 +128,8 @@ export function formatAsOf(asOf) {
 }
 
 // stock: { doc, index } holding only what this person may see, or null if not loaded.
-// priceOf(row, companies): optional, [low, high] shop prices when there is a discount.
+// priceOf(row, companies): optional, [low, high, percent] when there is a discount. The percent
+// is null for a fixed rupee price.
 // queries: one or more cleaned query strings (several when the AI split a message).
 export function answer(queries, stock, shop, original, priceOf) {
   if (!stock) {
@@ -153,7 +162,8 @@ export function answer(queries, stock, shop, original, priceOf) {
     if (!it[2]) return `${name}\u274C Out of stock`;
     if (!(it[3] > 0)) return `${name}\u2705 In stock`;
     const ours = priceOf ? priceOf(it, stock.doc.companies) : null;
-    return `${name}\u2705 In stock\n` + (ours ? `Our price: *${range(ours[0], ours[1])}*\n` : "") + `MRP: ${range(it[3], it[4])}`;
+    return `${name}\u2705 In stock\nMRP: ${range(it[3], it[4])}` +
+      (ours ? `\nDiscount: ${discountText(it, ours)}\nDiscounted Price: *${range(ours[0], ours[1])}*` : "");
   });
   if (fuzzy) blocks.unshift("Closest matches:");
   if (total > MAX_LIST) blocks.push(`More matches found. Send the full name, like "volini gel 30".`);
