@@ -240,7 +240,7 @@ function setDiscount(body, text, done) {
 
 function company(i) { var c = D.items[i][1]; return c >= 0 ? D.companies[c] : ""; }
 function choice(name) { return has(D.approvals, name) ? D.approvals[name] : null; }
-function isShown(i) { var c = choice(D.items[i][0]); return c !== null ? c : D.showSuggested && D.suggested.has(i); }
+function isShown(i) { var c = choice(D.items[i][0]); return c !== null ? c : D.everyday.has(i) || (D.showSuggested && D.suggested.has(i)); }
 function needsCheck(i) { return D.suggested.has(i) && choice(D.items[i][0]) === null; }
 function numberIn(input) {
   var v = input.value.trim(), n = Number(v);
@@ -368,7 +368,7 @@ function row(i) {
 
   var st = el("div", "state"), c = choice(name);
   st.appendChild(needsCheck(i) ? el("span", "tag check", D.showSuggested ? "To check, customers see it" : "To check")
-    : el("span", c === true ? "tag see" : "tag", c === true ? "Customers see this" : D.injection.has(i) ? "Hidden, injection" : "Hidden"));
+    : el("span", isShown(i) ? "tag see" : "tag", isShown(i) ? "Customers see this" : D.injection.has(i) ? "Hidden, injection" : "Hidden"));
   if (!it[2]) st.appendChild(el("span", "none", "Out of stock"));
   if (needsCheck(i) && S.st === "check") {
     st.appendChild(add(el("div", "quick"), button("Show", "", function () { setShown([name], true); }), button("Hide", "", function () { setShown([name], false); })));
@@ -432,9 +432,10 @@ function openMedicine(i) {
       el("div", "", (it[3] > 0 ? "MRP " + range(it[3], it[4]) : "No MRP in Marg") + (it[2] ? ", in stock" : ", out of stock")));
     add(s, el("h3", "", "Can customers see this on WhatsApp?"));
     add(s, add(el("div", "two"),
-      button("Show", c === true ? "good" : "", function () { setShown([name], true, again); }),
+      button("Show", isShown(i) ? "good" : "", function () { setShown([name], true, again); }),
       button("Hide", c === false ? "bad" : "", function () { setShown([name], false, again); })));
     s.appendChild(el("p", "soft", D.injection.has(i) ? "This looks like an injection. Keep it hidden."
+      : c === null && D.everyday.has(i) ? "Everyday item, so customers see it unless you hide it."
       : "Show it only if it can be sold without a prescription." + (needsCheck(i) ? " You have not chosen yet." : c === null ? " It stays hidden until you choose." : "")));
 
     s.appendChild(el("h3", "", "Discount on this medicine"));
@@ -651,7 +652,7 @@ fold();
 
 api("/shop/data").then(function (d) {
   D = d;
-  ["suggested", "injection", "infant"].forEach(function (f) { D[f] = new Set(d[f]); });
+  ["suggested", "everyday", "injection", "infant"].forEach(function (f) { D[f] = new Set(d[f]); });
   D.text = d.items.map(function (it, i) { return it[0].toUpperCase() + " " + company(i).toUpperCase(); });
   var companies = Array.from(new Set(d.items.map(function (it, i) { return company(i); }))).filter(Boolean).sort();
   $("co").appendChild(new Option("All companies", "")); $("type").appendChild(new Option("All types", ""));

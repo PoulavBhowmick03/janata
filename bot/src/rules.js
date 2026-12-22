@@ -4,12 +4,24 @@ import { norm } from "./search.js";
 // Baby milk, baby food and feeding bottles. The Infant Milk Substitutes Act 1992 (section 4)
 // bars inducements to promote their sale, so these never get a discounted price.
 // Matched by product name, so a brand that is not listed here would be missed.
-const INFANT = new RegExp("(^|[\\s(])(CERELAC|NESTUM|CEREGROW|LACTOGEN|NAN(?=\\s|$)|NANPRO|NANGROW|LACTOGROW|" +
+const INFANT = new RegExp("(^|[\\s(])(CERELAC|NESTUM|CEREGROW|LACTOGEN|NAN(?=\\s|$)|PRENAN|NANPRO|NANGROW|LACTOGROW|" +
   "APTAGROW|DEXOLAC|SIMILAC|ISOMIL|ENFAMIL|ENFAGROW|APTAMIL|LACTODEX|FAREX|NUSOBEE|ZERODAC|NEOCATE|SIMYL|" +
   "FEEDER|FEEDING BOTTLE|NIPPLE|TEAT(?=\\s|$)|INFANT FORMULA)");
 const INJECTION = /(^|\s)(INJ|VIAL|AMP|VACCINE|INFUSION)(?=[\s.]|$)/;
 
 export const isInfantProduct = (name) => INFANT.test(name);
+// Everyday goods that are not medicines, by brand. Customers see these unless the owner hides
+// them. Everything else stays hidden until he shows it. Left out on purpose: medicated soaps and
+// shampoos, condoms, devices, and drinks for small children, mothers or diabetes.
+const EVERYDAY = new RegExp("^(JOHNSONS? |PAMPERS |LIFE?FREE |KARE IN |NOT ?OUT |ADULT DIAPER |HICKS ADULT PAMPERS |STAYFREE |" +
+  "WHISPER |SOFY |CAREFREE |LUVLAP WIPES|HIMALAYA (BABY (CREAM|GHEE|HAIR|LOTION|MASSAGE|POWDER|SHAMPOO|SOAP)|GENT[LE]+ ?BABY|" +
+  "CREAME BABY|HEAD TO TOE|TOOTHPASTE|GIFTSET|REFRESH BABYWASH)|DERMADEW (BABY|SOAP|SHAMPOO|FACE WASH|GLOW|LITE)|" +
+  "CLEAN & CLEAR |CETAPHIL (BAR|GENTLE CLEANSER)|LIFEBOUY |VIM |DETOL SOAP|XTREME HAND SANITIZER|" +
+  "HORLICKS (1KG|500GM|LITE|PROTEIN|GROWTH|STRENGTH|RTD)|WOMEN HORLICKS|ENSURE (CHOCOLATE|VANIL)|PROTINEX (CHOC|VANIL)|" +
+  "DABUR HONEY|SUGARFREE NATURA|SENSODYNE |LISTERINE |ORAL B |PEPSODENT |PARODONTAX |MORISON TOOTH BRUSH|MORISONS BUDS|" +
+  "YOUNIFLOSS|GILLETTE |WILKINSON |MAGGI |NESCAFE |NESTLE MUNCH|NERSTLE MILKYBAR)");
+export const isEveryday = (name) => EVERYDAY.test(name) && !isInfantProduct(name);
+
 export const isInjection = (name) => INJECTION.test(name);
 
 export const MAX_DISCOUNT = 80;
@@ -43,11 +55,11 @@ export function typeOf(name) {
   return hit ? hit[0] : "Other";
 }
 
-// The owner's own choice always wins. Until he has chosen, a suggested item is shown only
-// while showSuggested is on (testing); everything else stays hidden.
+// The owner's own choice always wins. Until he has chosen, everyday goods are shown, a suggested
+// medicine is shown only while showSuggested is on (testing), and everything else stays hidden.
 export function isShown(name, approvals, suggested, showSuggested) {
   if (Object.hasOwn(approvals, name)) return approvals[name] === true;
-  return showSuggested && suggested.has(name);
+  return isEveryday(name) || (showSuggested && suggested.has(name));
 }
 
 // The narrowest rule wins: the medicine itself, then brand (longest match), then one type from

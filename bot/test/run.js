@@ -4,7 +4,7 @@ import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import worker, { Shop } from "../src/worker.js";
 import { prettyName } from "../src/bot.js";
-import { isInfantProduct, shopPrices, emptyDiscounts } from "../src/rules.js";
+import { isEveryday, isInfantProduct, shopPrices, emptyDiscounts } from "../src/rules.js";
 
 const CATALOGUE = readFileSync(process.argv[2] || new URL("../../catalogue.json", import.meta.url), "utf8");
 const SECRET = "test-app-secret";
@@ -328,7 +328,7 @@ const row = (name) => catalogue.items.find((i) => i[0] === name);
   check("baby milk never shows a discount, even with a shop-wide one",
     b && /MRP/.test(b) && !/Discounted Price/.test(b) && direct.status === 400, b);
   check("baby items recognised, ordinary ones not",
-    ["CERELAC STAGE 1 RICE 1", "NANPRO 2 400GM REFIL 1", "NAN LO LAC INFANT FORMULA 1", "MORISON FEEDER 125ML 1"].every(isInfantProduct) &&
+    ["CERELAC STAGE 1 RICE 1", "NANPRO 2 400GM REFIL 1", "NESTLE PRENAN 400GM JAR 1", "NAN LO LAC INFANT FORMULA 1", "MORISON FEEDER 125ML 1"].every(isInfantProduct) &&
     !["CALSTAGE TAB 10", "NANDROLONE TAB", "DETTOL LIQUID 60ML 1", "PAN 40MG TAB 20"].some(isInfantProduct));
 }
 
@@ -355,6 +355,14 @@ const row = (name) => catalogue.items.find((i) => i[0] === name);
   const kept = await ask("pan 40");
   check("with suggestions off, only what the owner ticked shows (and his choices survive a redeploy)",
     !block(b, "VOLINI GEL 30GM 1") && /In stock/.test(block(kept, "PAN 40MG TAB 20")), b);
+  const soap = "JOHNSONS BABY SOAP 100GM 1";
+  const before = block(await ask("johnsons baby soap 100"), soap);
+  await owner("/shop/show", { names: [soap], show: false });
+  const after = block(await ask("johnsons baby soap 100"), soap);
+  check("everyday goods show without being ticked, until the owner hides them", before && !after, before);
+  check("no medicine, medicated soap, condom, device or baby food counts as everyday",
+    !["PAN 40MG TAB 20", "KETO SOAP 100GM 1", "CANDID SOAP 75GM 1", "DUREX CONDOM 3PC 1", "HICKS DIGITAL THERMOMETER 1",
+      "NESTLE PRENAN 400GM JAR 1", "JUNIOR HORLICKS 500GM JAR 1", "HIMALAYA BABY RUB 15ML 1", "DERMADEW ACNE SOAP 75GM 1"].some(isEveryday));
   env.SHOW_SUGGESTED = "1";
   newShopObject();
 }

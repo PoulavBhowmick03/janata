@@ -5,7 +5,7 @@ import OTC from "../otc.js";
 import { answer, makeStock } from "./bot.js";
 import { norm } from "./search.js";
 import {
-  MAX_DISCOUNT, TYPE_NAMES, emptyDiscounts, isShown, isInjection, isInfantProduct, ruleFor, shopPrices, typeOf,
+  MAX_DISCOUNT, TYPE_NAMES, emptyDiscounts, isShown, isEveryday, isInjection, isInfantProduct, ruleFor, shopPrices, typeOf,
 } from "./rules.js";
 
 const SUGGESTED = new Set(OTC.items);
@@ -135,6 +135,7 @@ export class Shop {
       types: TYPE_NAMES,
       type: doc.items.map((it) => TYPE_NAMES.indexOf(typeOf(it[0]))),
       suggested: where((n) => SUGGESTED.has(n)),
+      everyday: where(isEveryday),
       injection: where(isInjection),
       infant: where(isInfantProduct),
       approvals: await this.approvals(),
