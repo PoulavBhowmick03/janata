@@ -8,6 +8,7 @@
 //   WHATSAPP_TOKEN, APP_SECRET, VERIFY_TOKEN, optional ANTHROPIC_API_KEY
 import { decide, answer, cleanQuery, otcSubset, makeStock, adviceReply } from "./bot.js";
 import OTC from "../otc.js";
+import { PRIVACY } from "./privacy.js";
 
 const STOCK_KEY = "otc_stock";
 const USER_TTL = 365 * 24 * 3600;
@@ -29,6 +30,7 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === "/webhook" && request.method === "GET") return verifySubscription(url, env);
     if (url.pathname === "/webhook" && request.method === "POST") return receive(request, env, ctx);
+    if (url.pathname === "/privacy") return new Response(PRIVACY, { headers: { "Content-Type": "text/plain; charset=utf-8" } });
     if (url.pathname === "/") return new Response("Janata Pharmacy WhatsApp bot is running.\n");
     return new Response("Not found\n", { status: 404 });
   },
