@@ -289,6 +289,31 @@ const row = (name) => catalogue.items.find((i) => i[0] === name);
 }
 
 {
+  const set = (b) => owner("/shop/discount", b);
+  const name = "PAN 40MG TAB 20";
+  const i = catalogue.items.findIndex((x) => x[0] === name);
+  const company = catalogue.companies[row(name)[1]];
+  const steps = [];
+  for (const b of [{ scope: "type", key: "Tablets", pct: 11 }, { scope: "company", key: company, pct: 12 },
+    { scope: "combo", key: company + "|Tablets", pct: 13 }, { scope: "items", names: [name, "LACTOGEN 1 400GM REFIL 1"], pct: 20 }]) {
+    steps.push((await (await set(b)).json()).ours[i]);
+  }
+  check("type, company, type+company and selected medicines each beat the wider rule",
+    steps.map((s) => s[2]).join() === "type,company,combo,item" && steps[0][0] === 228.77 && steps[3][0] === 205.64, JSON.stringify(steps));
+  const d = (await (await set({ scope: "items", names: [name] })).json()).discounts;
+  check("bulk discount skips baby milk and bulk remove works", !Object.keys(d.item).length);
+  for (const b of [{ scope: "type", key: "Tablets" }, { scope: "company", key: company }, { scope: "combo", key: company + "|Tablets" }]) await set(b);
+  const names = catalogue.items.map((x) => x[0]);
+  const many = await owner("/shop/show", { names: names.slice(0, 101), show: true });
+  const inj = await owner("/shop/show", { names: ["PAN 40MG TAB 20", names.find((x) => / INJ /.test(x))], show: true });
+  const badType = await set({ scope: "type", key: "Nope", pct: 5 });
+  check("showing over 100 at once, injections in bulk and unknown types are refused", [many, inj, badType].every((r) => r.status === 400));
+  const undo = await (await owner("/shop/show", { names: [name], show: null })).json();
+  check("undo returns a medicine to not chosen", !(name in undo.approvals));
+  await owner("/shop/show", { names: [name], show: true });
+}
+
+{
   const baby = "LACTOGEN 1 400GM REFIL 1";
   await owner("/shop/show", { names: [baby], show: true });
   const reply = await ask("lactogen 1");

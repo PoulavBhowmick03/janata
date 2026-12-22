@@ -14,7 +14,34 @@ export const isInjection = (name) => INJECTION.test(name);
 
 export const MAX_DISCOUNT = 80;
 
-export const emptyDiscounts = () => ({ all: 0, company: {}, brand: {}, item: {} });
+// combo is one type from one company, keyed "COMPANY|Type".
+export const emptyDiscounts = () => ({ all: 0, type: {}, company: {}, combo: {}, brand: {}, item: {} });
+
+// The stock list has no type column, so the type is read from the product name. First match wins.
+const word = (list) => new RegExp("(?<![A-Z])(" + list + ")(?![A-Z])");
+const TYPES = [
+  ["Injections", word("INJ|INJECTION|VIAL|AMP|VACCINE|INFUSION|SOLOSTAR|PENFILL|FLEXPEN|KWIKPEN")],
+  ["Baby care", word("BABY|BABYRUB|JOHNSONS|PAMPERS|HUGGIES|DIAPERS?|LUVLAP|MORISONS?|NESTLE")],
+  ["Pads and hygiene", word("WHISPER|STAYFREE|SOFY|PADS?|PANTS?|ADULT|WIPES|SANITIZER|CONDOM")],
+  ["Eye and ear", word("EYE|EAR|EYEDROPS?|EARDROPS?|TEARS")],
+  ["Inhalers and nasal", word("INHAL[AE]R|INH|ROTACAPS?|RESPULES?|NASAL|TRANSCAPS?|REDICAPS?|ROTAHALER|NEBULI[SZ]ER|SYNCHROBREATH?E?|CIPHALER|SPACER|TRANSPACER")],
+  ["Tablets", word("TABLETS?|TABS?|DT")],
+  ["Capsules", word("CAPSULES?|CAPS?")],
+  ["Mouth and teeth", word("PASTE|TOOTHPASTE|TOOTHBRUSH|TOOTH|BRUSH|GARGLE|MOUTHWASH|MOUTH|SENSODYNE|LISTERINE|LOGENGE|LOGENCE|LOZENGES?")],
+  ["Syrups and liquids", word("SYP|SYRUP|SUSP|SUSPENSION|LIQUID|LIQ|SOLUTION|SOLN|TONIC|EXPECTORANT")],
+  ["Drops", word("DROPS?")],
+  ["Health drinks and food", word("HORLICKS|ENSURE|PEDIASURE|PROTINEX|GLUCON|ORSL|ELECTRAL|SUGARFREE|BOURNVITA|COMPLAN|HONEY|ORS")],
+  ["Hair, face and soap", word("SOAP|SHAMPOO|WASH|FACEWASH|FACE|OIL|SERUM|SUNSCREEN|SPF|TALC|BAR|TONER|CONDITIONER")],
+  ["Creams, gels and sprays", word("CREAM|GEL|OINT|OINTMENT|LOTION|BALM|SPRAY|ROLLON|JELLY|VAPORUB|MALAM|ULTRAGEL|TUBE|BOROLINE|AMRUTANJAN|VASELINE|IODEX|OMNIGEL|EMULGEL|LOTIION|ITCH GUARD|RING GUARD")],
+  ["Powders and sachets", word("POWDER|SACHETS?|GRANULES|CHURNA")],
+  ["Dressings and devices", word("BANDAGE|BANDAID|SYRINGE?|KIT|COTTON|GAUZE|GLOVES?|MASK|NEEDLES?|STRIPS?|TEST|CATHETER|THERMOMETER|BELT|TAPE|PLASTER|CREPE|LANCETS?|MICROPORE|KNEECAP|SLING|ELBOW|BRACE|TYNOR|SUPPORT|BEDPAN|MATTRESS|POT|PATCH|DISPOVAN|ACCUCHEK")],
+];
+export const TYPE_NAMES = [...TYPES.map((t) => t[0]), "Other"];
+export function typeOf(name) {
+  if (isInfantProduct(name)) return "Baby care";
+  const hit = TYPES.find((t) => t[1].test(name));
+  return hit ? hit[0] : "Other";
+}
 
 // The owner's own choice always wins. Until he has chosen, a suggested item is shown only
 // while showSuggested is on (testing); everything else stays hidden.
@@ -23,21 +50,26 @@ export function isShown(name, approvals, suggested, showSuggested) {
   return showSuggested && suggested.has(name);
 }
 
-// The medicine's own discount first, then brand (longest match), then company, then all.
+// The narrowest rule wins: the medicine itself, then brand (longest match), then one type from
+// one company, then the company, then the type, then everything. `from` says which one it was.
 export function ruleFor(name, company, d) {
-  if (Object.hasOwn(d.item, name)) return d.item[name];
+  if (Object.hasOwn(d.item, name)) return { ...d.item[name], from: "item" };
   const n = norm(name);
   let best = null;
   let bestLength = 0;
   for (const [brand, pct] of Object.entries(d.brand)) {
     if (brand.length > bestLength && (n === brand || n.startsWith(brand + " "))) {
-      best = { pct };
+      best = { pct, from: "brand" };
       bestLength = brand.length;
     }
   }
   if (best) return best;
-  if (company && Object.hasOwn(d.company, company)) return { pct: d.company[company] };
-  return { pct: d.all };
+  const type = typeOf(name);
+  const combo = company + "|" + type;
+  if (company && Object.hasOwn(d.combo, combo)) return { pct: d.combo[combo], from: "combo" };
+  if (company && Object.hasOwn(d.company, company)) return { pct: d.company[company], from: "company" };
+  if (Object.hasOwn(d.type, type)) return { pct: d.type[type], from: "type" };
+  return { pct: d.all, from: "all" };
 }
 
 // Shop price for one MRP, or 0 when it is simply the MRP. A fixed price never goes above MRP.

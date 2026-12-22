@@ -4,11 +4,14 @@
 import OTC from "../otc.js";
 import { answer, makeStock } from "./bot.js";
 import { norm } from "./search.js";
-import { MAX_DISCOUNT, emptyDiscounts, isShown, isInjection, isInfantProduct, shopPrices } from "./rules.js";
+import {
+  MAX_DISCOUNT, TYPE_NAMES, emptyDiscounts, isShown, isInjection, isInfantProduct, ruleFor, shopPrices, typeOf,
+} from "./rules.js";
 
 const SUGGESTED = new Set(OTC.items);
 const MAX_UPLOAD = 1_800_000; // bytes; one stored value can hold 2 MB
-const MAX_NAMES = 50;
+const MAX_NAMES = 10_000;
+const MAX_SHOW = 100; // showing is the risky direction, so each batch stays small enough to read
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
@@ -104,12 +107,13 @@ export class Shop {
     return answer(queries, stock, shop, original, priceOf);
   }
 
-  // Shop prices by position in `items`, only for products that have a discount.
+  // [low, high, which rule] by position in `items`, only for products that have a discount.
   ourPrices(doc, discounts) {
     const out = {};
     doc.items.forEach((it, i) => {
-      const p = shopPrices(it[0], it[1] >= 0 ? doc.companies[it[1]] : "", it[3], it[4], discounts);
-      if (p) out[i] = p;
+      const company = it[1] >= 0 ? doc.companies[it[1]] : "";
+      const p = shopPrices(it[0], company, it[3], it[4], discounts);
+      if (p) out[i] = [...p, ruleFor(it[0], company, discounts).from];
     });
     return out;
   }
@@ -124,6 +128,8 @@ export class Shop {
       asOf: doc.asOf,
       companies: doc.companies,
       items: doc.items,
+      types: TYPE_NAMES,
+      type: doc.items.map((it) => TYPE_NAMES.indexOf(typeOf(it[0]))),
       suggested: where((n) => SUGGESTED.has(n)),
       injection: where(isInjection),
       infant: where(isInfantProduct),
@@ -132,26 +138,34 @@ export class Shop {
       ours: this.ourPrices(doc, discounts),
       showSuggested: this.showSuggested,
       maxDiscount: MAX_DISCOUNT,
+      maxShow: MAX_SHOW,
     });
   }
 
+  // show: true, false, or null to go back to "not chosen yet" (used by Undo).
   async setShown({ names, show }) {
-    if (!Array.isArray(names) || !names.length || names.length > MAX_NAMES || typeof show !== "boolean") {
+    if (!Array.isArray(names) || !names.length || names.length > MAX_NAMES || ![true, false, null].includes(show)) {
       return bad("bad request");
     }
+    if (show && names.length > MAX_SHOW) return bad(`show at most ${MAX_SHOW} medicines at a time`);
+    if (show && names.length > 1 && names.some(isInjection)) return bad("injections can only be shown one by one");
     const doc = await this.catalogue();
     const known = new Set(doc.items.map((it) => it[0]));
     if (!names.every((n) => known.has(n))) return bad("unknown medicine");
     const approvals = await this.approvals();
-    for (const n of names) approvals[n] = show;
+    for (const n of names) {
+      if (show === null) delete approvals[n];
+      else approvals[n] = show;
+    }
     await this.ctx.storage.put("approvals", approvals);
     if (this.cache) this.cache.shown = null;
     return json({ approvals });
   }
 
-  // scope is "all", "company", "brand" or "item". pct is a percentage off MRP, price is a fixed
-  // rupee price (single medicine only). Sending neither removes the rule.
-  async setDiscount({ scope, key, pct = null, price = null }) {
+  // scope is "all", "type", "company", "combo", "brand", "item" or "items" (many names at once).
+  // pct is a percentage off MRP, price is a fixed rupee price (single medicine only). Sending
+  // neither removes the rule.
+  async setDiscount({ scope, key, names, pct = null, price = null }) {
     if (pct !== null && !(Number.isFinite(pct) && pct >= 0 && pct <= MAX_DISCOUNT)) {
       return bad(`discount must be between 0 and ${MAX_DISCOUNT} percent`);
     }
@@ -167,6 +181,23 @@ export class Shop {
       if (!remove && !doc.companies.includes(key)) return bad("pick a company from the list");
       if (remove) delete discounts.company[key];
       else discounts.company[key] = pct;
+    } else if (scope === "type") {
+      if (!TYPE_NAMES.includes(key)) return bad("pick a type from the list");
+      if (remove) delete discounts.type[key];
+      else discounts.type[key] = pct;
+    } else if (scope === "combo") {
+      const [company, type] = String(key).split("|");
+      if (!remove && !(doc.companies.includes(company) && TYPE_NAMES.includes(type))) return bad("pick a company and a type");
+      if (remove) delete discounts.combo[key];
+      else discounts.combo[key] = pct;
+    } else if (scope === "items") {
+      if (!Array.isArray(names) || !names.length || names.length > MAX_NAMES) return bad("bad request");
+      const known = new Set(doc.items.map((it) => it[0]));
+      if (!names.every((n) => known.has(n))) return bad("unknown medicine");
+      for (const n of names) {
+        if (remove) delete discounts.item[n];
+        else if (!isInfantProduct(n)) discounts.item[n] = { pct };
+      }
     } else if (scope === "brand") {
       const brand = norm(key || "");
       if (brand.length < 3 || brand.length > 40) return bad("type at least 3 letters of the brand");

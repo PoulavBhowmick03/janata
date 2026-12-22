@@ -15,7 +15,8 @@ What it does:
 Pieces:
 - `src/worker.js` WhatsApp webhook.
 - `src/store.js` one Durable Object holding the stock list, the owner's choices and discounts.
-- `src/dashboard.js` the owner's page at `/shop#key=<ADMIN_KEY>`.
+- `src/dashboard.js` routes and key check for the owner's dashboard at `/shop#key=<ADMIN_KEY>`; `src/page.js` is the page itself.
+- `src/rules.js` who sees what, medicine types (read from the name) and discount order: medicine, brand, type+company, company, type, all.
 - `../shop-pc/` sends the cleaned Marg stock list from the shop PC to `POST /stock` (`SYNC_KEY`).
 
 ## Setup (once)
