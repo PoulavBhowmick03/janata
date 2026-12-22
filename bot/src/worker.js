@@ -15,6 +15,25 @@ const STOCK_KEY = "otc_stock";
 const USER_TTL = 365 * 24 * 3600;
 const seenIds = new Map();
 let stockCache = null;
+let fullCache = null;
+
+// Numbers in the TESTER_NUMBERS secret (comma separated, with country code) search the
+// whole catalogue, for testing. Everyone else only ever gets the OTC list.
+export function isTester(env, from) {
+  return String(env.TESTER_NUMBERS || "").split(",").map((n) => n.replace(/\D/g, "")).filter(Boolean).includes(from);
+}
+
+async function loadFullStock(env) {
+  if (fullCache && Date.now() - fullCache.at < 5 * 60 * 1000) return fullCache.stock;
+  try {
+    const res = await fetch(env.CATALOGUE_URL);
+    if (!res.ok) throw new Error("catalogue fetch failed: " + res.status);
+    fullCache = { at: Date.now(), stock: makeStock(await res.json()) };
+  } catch (e) {
+    console.error("full stock load failed", e && e.message);
+  }
+  return fullCache ? fullCache.stock : null;
+}
 
 function shopFrom(env) {
   return {
@@ -125,7 +144,7 @@ async function handleMessage(msg, phoneId, env) {
   const result = decide(inbound, user, shop);
   let replies = result.replies;
   if (result.query) {
-    const stock = await loadStock(env);
+    const stock = isTester(env, to) ? await loadFullStock(env) : await loadStock(env);
     let res = answer([cleanQuery(result.query)], stock, shop, result.query);
     if (res.notFound && env.ANTHROPIC_API_KEY) {
       const names = await extractNames(result.query, env);
