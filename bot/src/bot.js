@@ -55,6 +55,16 @@ function range(lo, hi) {
   return lo === hi ? money(lo) : `${money(lo)} to ${money(hi)}`;
 }
 
+// Marg writes "PAN 40MG TAB 20" and ends single packs with " 1". Shown as "Pan 40mg Tab 20".
+const SHORT_WORDS = new Set("TAB CAP SYP EYE EAR GEL OIL JAR KID PAN KIT BAR LIV MAX DRY POT PAD BAG BOX DAY AIR HOT ICE RUB".split(" "));
+export function prettyName(name) {
+  return name.replace(/ 1$/, "").replace(/`/g, "'").replace(/[*_~]/g, " ")
+    .replace(/[A-Z]+/g, (w, at, all) => {
+      if (/\d/.test(all[at - 1] || "") && /^(MG|ML|GM|KG|MCG|CM|G)$/.test(w)) return w.toLowerCase();
+      return w.length > 3 || SHORT_WORDS.has(w) ? w[0] + w.slice(1).toLowerCase() : w;
+    });
+}
+
 export function cleanQuery(text) {
   const toks = norm(text).split(" ").filter(Boolean)
     .map((t) => SYNONYMS[t] || t)
@@ -136,20 +146,21 @@ export function answer(queries, stock, shop, original, priceOf) {
       notFound: true,
     };
   }
-  const lines = hits.slice(0, MAX_LIST).map((h) => {
+  // One short block per product. *text* is bold in WhatsApp.
+  const blocks = hits.slice(0, MAX_LIST).map((h) => {
     const it = stock.doc.items[h.i];
-    if (!it[2]) return `\u2022 ${it[0]}: out of stock`;
-    if (!(it[3] > 0)) return `\u2022 ${it[0]}: in stock`;
+    const name = `*${prettyName(it[0])}*\n`;
+    if (!it[2]) return `${name}\u274C Out of stock`;
+    if (!(it[3] > 0)) return `${name}\u2705 In stock`;
     const ours = priceOf ? priceOf(it, stock.doc.companies) : null;
-    const shopPrice = ours ? `, our price ${range(ours[0], ours[1])}` : "";
-    return `\u2022 ${it[0]}: in stock (MRP ${range(it[3], it[4])}${shopPrice})`;
+    return `${name}\u2705 In stock\n` + (ours ? `Our price: *${range(ours[0], ours[1])}*\n` : "") + `MRP: ${range(it[3], it[4])}`;
   });
-  const more = total > MAX_LIST ? `\n\nThere are more matches. Send a fuller name, like "volini gel 30".` : "";
+  if (fuzzy) blocks.unshift("Closest matches:");
+  if (total > MAX_LIST) blocks.push(`More matches found. Send the full name, like "volini gel 30".`);
   const when = formatAsOf(stock.doc.asOf);
-  const head = fuzzy ? "Closest matches I found:" : "Here's what I found:";
-  const foot = `\n\n${when ? `Stock as of ${when}. ` : ""}Items sell through the day. To buy, visit ${shopLine(shop)}. ` +
-    `For anything else, ${callLine(shop)}.`;
-  return { replies: [text(`${head}\n${lines.join("\n")}${more}${foot}`)] };
+  blocks.push([when ? `Stock as of ${when}. It can change.` : "", `Visit: ${shopLine(shop)}`,
+    shop.phone ? `Call: ${shop.phone}` : ""].filter(Boolean).join("\n"));
+  return { replies: [text(blocks.join("\n\n"))] };
 }
 
 // inbound: { type, text, buttonId }
