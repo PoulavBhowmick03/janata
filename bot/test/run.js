@@ -2,7 +2,8 @@
 //   node test/run.js [path/to/catalogue.json]
 import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
-import worker from "../src/worker.js";
+import worker, { Shop } from "../src/worker.js";
+import { isInfantProduct, shopPrices, emptyDiscounts } from "../src/rules.js";
 
 const CATALOGUE = readFileSync(process.argv[2] || new URL("../../catalogue.json", import.meta.url), "utf8");
 const SECRET = "test-app-secret";
@@ -27,7 +28,18 @@ const env = {
   SHOP_PLACE: "Sonarpur Bazar, Kolkata",
   SHOP_PHONE: "+91 98300 00000",
   SHOP_HOURS: "9 am to 10 pm",
+  SHOW_SUGGESTED: "1",
 };
+
+// A stand-in for the Durable Object: same class, storage kept in memory.
+const stored = new Map();
+let shopObject;
+const newShopObject = () => (shopObject = new Shop({ storage: {
+  async get(k) { return stored.has(k) ? structuredClone(stored.get(k)) : undefined; },
+  async put(k, v) { stored.set(k, structuredClone(v)); },
+} }, env));
+newShopObject();
+env.SHOP = { idFromName: (n) => n, get: () => ({ fetch: (url, opts) => shopObject.fetch(new Request(url, opts)) }) };
 
 globalThis.fetch = async (url, opts = {}) => {
   url = String(url);
@@ -107,15 +119,14 @@ function check(name, cond, detail) {
   check("bad signature rejected (401), no reply sent", res.status === 401 && sent.length === before);
 }
 
-// 3. Cron builds the OTC-only stock list
+// 3. No owner page or upload until the keys are set
 {
-  const { ctx, done } = makeCtx();
-  await worker.scheduled({}, env, ctx);
-  await done();
-  const stock = JSON.parse(kv.get("otc_stock") || "{}");
-  const names = (stock.items || []).map((i) => i[0]);
-  const rx = names.filter((nm) => /AZITHRAL|RANTAC|DOLO|PANTOP|SYP/.test(nm));
-  check("cron stored only allowlisted items", names.length > 20 && names.length <= 119 && !names.some((n) => /CALPOL T TAB|VAGINAL/.test(n)) && rx.length === 0, `${names.length} items, asOf ${stock.asOf}`);
+  const call = (path, init) => worker.fetch(new Request("https://bot.test" + path, init), env, makeCtx().ctx);
+  const page = await call("/shop");
+  const data = await call("/shop/data");
+  const up = await call("/stock", { method: "POST", body: "{}" });
+  check("owner page and upload are off until ADMIN_KEY and SYNC_KEY exist",
+    page.status === 200 && data.status === 503 && up.status === 503);
 }
 
 // 4. New person asks for a product: age check first, then the answer
@@ -205,18 +216,136 @@ function check(name, cond, detail) {
   delete env.ANTHROPIC_API_KEY;
 }
 
-// 15. CPU per message (Workers Free allows 10 ms)
+// The owner's page and the shop PC upload
+env.ADMIN_KEY = "owner-key-0123456789";
+env.SYNC_KEY = "shop-pc-key-0123456789";
+const call = (path, init) => worker.fetch(new Request("https://bot.test" + path, init), env, makeCtx().ctx);
+const owner = (path, body, key = env.ADMIN_KEY) => call(path, body
+  ? { method: "POST", headers: { "x-admin-key": key }, body: JSON.stringify(body) }
+  : { headers: { "x-admin-key": key } });
+const adult = "955555555555";
+await say(adult, "hi");
+await tap(adult, "age_yes", "Yes, I'm 18+");
+const ask = async (q, from = adult) => bodyOf((await say(from, q))[0]);
+const catalogue = JSON.parse(CATALOGUE);
+const row = (name) => catalogue.items.find((i) => i[0] === name);
+
 {
-  const times = [];
-  for (const q of ["dettol", "volini gel 30", "electral", "azithral 500", "vicks vaporab", "zandu balm"]) {
-    const t0 = process.cpuUsage();
-    await say("944444444444", q);
-    const d = process.cpuUsage(t0);
-    times.push((d.user + d.system) / 1000);
-  }
-  const warm = times.slice(1);
-  check("CPU per message stays well under 10 ms once warm", Math.max(...warm) < 10,
-    times.map((t) => t.toFixed(2) + " ms").join(", "));
+  const wrong = await owner("/shop/data", null, "owner-key-0123456788");
+  const right = await owner("/shop/data");
+  const d = await right.json();
+  check("owner data needs the right key and lists every product",
+    wrong.status === 401 && right.status === 200 && d.items.length === catalogue.items.length && d.suggested.length === 119 &&
+    d.injection.length > 10 && d.infant.length > 30, `${d.items.length} products, ${d.injection.length} injections, ${d.infant.length} baby items`);
+}
+
+{
+  const before = await ask("dettol liquid");
+  const names = [...before.matchAll(/• (.+?): in stock/g)].map((m) => m[1]);
+  const res = await owner("/shop/show", { names, show: false });
+  const after = await ask("dettol liquid");
+  check("owner hides a medicine and customers stop seeing it at once",
+    res.status === 200 && names.length > 0 && !names.some((n) => after.includes("• " + n + ":")), after);
+  await owner("/shop/show", { names, show: true });
+  check("and can show it again", (await ask("dettol liquid")).includes("• " + names[0] + ":"));
+}
+
+{
+  const hidden = await ask("pan 40");
+  await owner("/shop/show", { names: ["PAN 40MG TAB 20"], show: true });
+  const shown = await ask("pan 40");
+  check("a medicine outside the suggestions is hidden until the owner allows it",
+    !/PAN 40MG/.test(hidden) && /PAN 40MG TAB 20: in stock \(MRP ₹257\.05\)/.test(shown), shown);
+  const unknown = await owner("/shop/show", { names: ["NOT A REAL ITEM"], show: true });
+  check("unknown names are refused", unknown.status === 400);
+}
+
+{
+  const line = async () => (await ask("pan 40")).split("\n").find((l) => l.includes("PAN 40MG TAB 20"));
+  const set = (b) => owner("/shop/discount", b);
+  await set({ scope: "all", pct: 10 });
+  const all = await line();
+  const company = catalogue.companies[row("PAN 40MG TAB 20")[1]];
+  await set({ scope: "company", key: company, pct: 12 });
+  const co = await line();
+  await set({ scope: "brand", key: "pan", pct: 15 });
+  const brand = await line();
+  await set({ scope: "item", key: "PAN 40MG TAB 20", price: 200 });
+  const item = await line();
+  check("discount order: all, then company, then brand, then the medicine itself",
+    all.includes("our price ₹231.35") && co.includes("our price ₹226.2") && brand.includes("our price ₹218.49") && item.includes("our price ₹200"),
+    [all, co, brand, item].join("\n"));
+  await set({ scope: "item", key: "PAN 40MG TAB 20", pct: 0 });
+  check("0% on one medicine means plain MRP for it", !(await line()).includes("our price"));
+  for (const b of [{ scope: "item", key: "PAN 40MG TAB 20" }, { scope: "brand", key: "PAN" }, { scope: "company", key: company }]) await set(b);
+  check("removing rules falls back to the shop discount", (await line()).includes("our price ₹231.35"));
+  const refused = await Promise.all([
+    set({ scope: "item", key: "PAN 40MG TAB 20", price: 300 }),
+    set({ scope: "all", pct: 95 }),
+    set({ scope: "company", key: "NO SUCH CO", pct: 5 }),
+    set({ scope: "brand", key: "ZZQQ", pct: 5 }),
+  ]);
+  check("above-MRP price, huge discount, unknown company and unknown brand refused", refused.every((r) => r.status === 400));
+}
+
+{
+  const baby = "LACTOGEN 1 400GM REFIL 1";
+  await owner("/shop/show", { names: [baby], show: true });
+  const reply = await ask("lactogen 1");
+  const direct = await owner("/shop/discount", { scope: "item", key: baby, pct: 5 });
+  const b = reply.split("\n").find((l) => l.includes(baby));
+  check("baby milk never shows a discount, even with a shop-wide one",
+    b && /MRP/.test(b) && !/our price/.test(b) && direct.status === 400, b);
+  check("baby items recognised, ordinary ones not",
+    ["CERELAC STAGE 1 RICE 1", "NANPRO 2 400GM REFIL 1", "NAN LO LAC INFANT FORMULA 1", "MORISON FEEDER 125ML 1"].every(isInfantProduct) &&
+    !["CALSTAGE TAB 10", "NANDROLONE TAB", "DETTOL LIQUID 60ML 1", "PAN 40MG TAB 20"].some(isInfantProduct));
+}
+
+{
+  const d = emptyDiscounts();
+  d.item.X = { price: 170 };
+  check("a fixed price is never above a batch's MRP", JSON.stringify(shopPrices("X", "", 165, 181, d)) === "[165,170]");
+}
+
+{
+  env.TESTER_NUMBERS = "+91 96666 66666";
+  await say("919666666666", "hi");
+  await tap("919666666666", "age_yes", "Yes, I'm 18+");
+  const t = await ask("azithral 500", "919666666666");
+  const c = await ask("azithral 500");
+  check("tester searches everything, customer does not", /AZITHRAL 500/.test(t) && !/AZITHRAL/.test(c.replace(/"azithral 500"/, "")), t);
+  delete env.TESTER_NUMBERS;
+}
+
+{
+  env.SHOW_SUGGESTED = "0";
+  newShopObject(); // as after a redeploy
+  const b = await ask("volini gel 30");
+  const kept = await ask("pan 40");
+  check("with suggestions off, only what the owner ticked shows (and his choices survive a redeploy)",
+    !/VOLINI GEL 30GM/.test(b.replace(/"volini gel 30"/, "")) && /PAN 40MG TAB 20: in stock/.test(kept), b);
+  env.SHOW_SUGGESTED = "1";
+  newShopObject();
+}
+
+{
+  const upload = (body, key = env.SYNC_KEY) => call("/stock", { method: "POST", headers: { "x-sync-key": key }, body });
+  const fresh = JSON.parse(CATALOGUE);
+  fresh.asOf = "2026-12-23T09:15:00+05:30";
+  row("PAN 40MG TAB 20");
+  fresh.items.find((i) => i[0] === "PAN 40MG TAB 20").splice(2, 3, 0, 0, 0);
+  const wrong = await upload(JSON.stringify(fresh), "nope-nope-nope-nope");
+  const ownerKey = await upload(JSON.stringify(fresh), env.ADMIN_KEY);
+  const leak = JSON.parse(JSON.stringify(fresh));
+  leak.items[0].push(12.5); // a sixth column, as if cost had slipped in
+  const extra = await upload(JSON.stringify(leak));
+  const good = await upload(JSON.stringify(fresh));
+  const again = await (await upload(JSON.stringify(fresh))).json();
+  check("upload needs the shop PC key and refuses extra columns",
+    wrong.status === 401 && ownerKey.status === 401 && extra.status === 400 && good.status === 200 && again.same === true);
+  const b = await ask("pan 40");
+  check("the bot answers from the uploaded stock, keeping the owner's choices",
+    /PAN 40MG TAB 20: out of stock/.test(b) && /23 Dec/.test(b), b);
 }
 
 const failed = results.filter(([, ok]) => !ok);

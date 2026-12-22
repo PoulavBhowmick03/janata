@@ -3,25 +3,34 @@
   "name": "janata",
   "main": "src/worker.js",
   "compatibility_date": "2026-12-01",
-  // KV for each person's 18+ answer and the OTC-only stock list. No id: Wrangler
-  // creates the namespace on first deploy (automatic provisioning).
+  // KV for each person's 18+ answer. No id: Wrangler creates the namespace on first
+  // deploy (automatic provisioning).
   "kv_namespaces": [{ "binding": "STATE" }],
-  // Refresh the OTC stock from the website's catalogue.json every 30 minutes.
-  "triggers": { "crons": ["*/30 * * * *"] },
+  // One object holding the stock list, what customers may see, and discounts.
+  "durable_objects": { "bindings": [{ "name": "SHOP", "class_name": "Shop" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Shop"] }],
+  // No timed jobs. The empty list removes the old 30 minute refresh.
+  "triggers": { "crons": [] },
   "observability": { "enabled": true },
   "vars": {
     "CATALOGUE_URL": "https://raw.githubusercontent.com/PoulavBhowmick03/janata/main/catalogue.json",
     "SHOP_NAME": "Janata Pharmacy",
     "SHOP_PLACE": "Sonarpur Bazar, Kolkata",
     "SHOP_ADDRESS": "",
-    "SHOP_PHONE": "",
-    "SHOP_HOURS": "",
+    "SHOP_PHONE": "+91 89616 15077",
+    "SHOP_HOURS": "10:30 am to 2:30 pm and 4:30 pm to 11 pm",
+    // "1" while testing: the suggested items in otc.js show before the owner has checked
+    // them. Set to "0" before the shop's real number goes live.
+    "SHOW_SUGGESTED": "1",
     "GRAPH_VERSION": "v23.0"
   }
   // Secrets, added in the dashboard (Settings > Variables and Secrets):
   //   WHATSAPP_TOKEN   system user token from Meta Business Settings
   //   APP_SECRET       Meta app > App settings > Basic > App secret
   //   VERIFY_TOKEN     any long random string, also pasted into Meta's webhook setup
+  //   ADMIN_KEY        long random string; opens the owner's page at /shop#key=...
+  //   SYNC_KEY         long random string; also saved on the shop PC in key.txt
+  //   TESTER_NUMBERS   optional: numbers that may search the whole catalogue
   //   PHONE_NUMBER_ID  optional: only answer messages to this number
   //   ANTHROPIC_API_KEY optional: lets the bot read Bengali/Hindi script messages
 }

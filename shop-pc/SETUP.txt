@@ -1,0 +1,63 @@
+JANATA PHARMACY: STOCK SYNC ON THE SHOP PC (Windows 7)
+=====================================================
+
+What it does
+------------
+Every 30 minutes the PC looks in one folder for the Marg stock CSV. When the
+file has changed, it cleans it (keeps only product name, company, in stock or
+not, and MRP) and sends that list to the WhatsApp bot. The raw CSV, with cost,
+purchase rate and supplier columns, never leaves the PC.
+
+Before you start
+----------------
+In Cloudflare: Workers & Pages > janata > Settings > Variables and Secrets.
+Add a Secret named SYNC_KEY with a long random value, then press Deploy.
+You will type the same value into key.txt below.
+
+One-time setup on the shop PC (about 30 minutes)
+------------------------------------------------
+1. Install Python 3.8.10. It is the last Python with a Windows 7 installer.
+   https://www.python.org/downloads/release/python-3810/
+   Pick "Windows installer (64-bit)" on 64-bit Windows, or "(32-bit)" otherwise
+   (Start > right-click Computer > Properties shows which).
+   On the first installer screen, tick "Add Python 3.8 to PATH".
+   If the installer refuses to run, Windows 7 is missing update KB2533623.
+
+2. Make the folder C:\JanataSync and copy everything from this shop-pc folder
+   into it. Then make the folder C:\JanataSync\drop
+
+3. Open Notepad, type the SYNC_KEY value on one line, and save it as
+   C:\JanataSync\key.txt
+
+4. In Marg, export the closing stock list to CSV the same way as on
+   21 Dec 2026, and save it as C:\JanataSync\drop\stock.csv
+   If Marg will not let you choose the folder, put the folder it saves to in
+   config.ini (drop_folder).
+
+5. Double-click run-now.bat. It should end with a line like:
+     Sent to the bot: 6,499 products, 5,163 in stock, stock time ...
+
+6. Right-click install-task.bat and run it once. From now on it runs by itself
+   while this Windows user is logged in.
+
+Daily routine
+-------------
+Export the closing stock list from Marg to the same file 3 or 4 times a day
+(opening, afternoon, evening, closing). The bot catches up within 30 minutes.
+
+Checking that it works
+----------------------
+Open C:\JanataSync\LAST-SYNC.txt
+  OK.       The bot has the latest export.
+  NOT SENT  A safety check held the export back (for example a filtered or
+            partial list). Export the full closing stock list again.
+            To send it anyway after checking: run-now.bat --force
+  ERROR     The message says what is wrong (internet, key, CSV columns).
+Full history is in sync.log.
+
+Safety notes
+------------
+- Keep C:\JanataSync\drop on this PC. Do not put it in Google Drive or Dropbox:
+  the raw export has cost and supplier data.
+- The key in key.txt can only replace the stock list. If this PC is ever
+  infected, change SYNC_KEY in Cloudflare and in key.txt.

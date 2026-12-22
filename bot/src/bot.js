@@ -1,8 +1,8 @@
 // Conversation logic for the Janata Pharmacy WhatsApp bot. Pure functions, no I/O.
 //
 // Rules this file enforces (WhatsApp Business Messaging Policy, regulated verticals):
-//  - Only items on the owner-approved OTC list are ever named. The bot never sees
-//    prescription items: the stock it searches is pre-filtered to that list.
+//  - Customers are only told about items the owner allows. The stock searched for them is
+//    filtered before it reaches this file (see store.js).
 //  - Nothing about medicines is said until the person confirms they are 18 or older.
 //  - No medical advice. Questions about doses, symptoms, safety or prescriptions go
 //    to the pharmacist by phone or in person.
@@ -49,6 +49,10 @@ function shopLine(shop) {
 
 function money(n) {
   return "\u20B9" + Number(n).toFixed(2).replace(/\.00$/, "");
+}
+
+function range(lo, hi) {
+  return lo === hi ? money(lo) : `${money(lo)} to ${money(hi)}`;
 }
 
 export function cleanQuery(text) {
@@ -105,9 +109,10 @@ export function formatAsOf(asOf) {
   }
 }
 
-// stock: { doc, index } built from the OTC-only list, or null if not loaded.
+// stock: { doc, index } holding only what this person may see, or null if not loaded.
+// priceOf(row, companies): optional, [low, high] shop prices when there is a discount.
 // queries: one or more cleaned query strings (several when the AI split a message).
-export function answer(queries, stock, shop, original) {
+export function answer(queries, stock, shop, original, priceOf) {
   if (!stock) {
     return { replies: [text(`The stock list is updating. Please try again in a few minutes, or ${callLine(shop)}.`)] };
   }
@@ -134,8 +139,10 @@ export function answer(queries, stock, shop, original) {
   const lines = hits.slice(0, MAX_LIST).map((h) => {
     const it = stock.doc.items[h.i];
     if (!it[2]) return `\u2022 ${it[0]}: out of stock`;
-    const price = it[3] > 0 ? (it[3] === it[4] ? ` (MRP ${money(it[3])})` : ` (MRP ${money(it[3])} to ${money(it[4])})`) : "";
-    return `\u2022 ${it[0]}: in stock${price}`;
+    if (!(it[3] > 0)) return `\u2022 ${it[0]}: in stock`;
+    const ours = priceOf ? priceOf(it, stock.doc.companies) : null;
+    const shopPrice = ours ? `, our price ${range(ours[0], ours[1])}` : "";
+    return `\u2022 ${it[0]}: in stock (MRP ${range(it[3], it[4])}${shopPrice})`;
   });
   const more = total > MAX_LIST ? `\n\nThere are more matches. Send a fuller name, like "volini gel 30".` : "";
   const when = formatAsOf(stock.doc.asOf);
@@ -204,25 +211,6 @@ export function decide(inbound, user, shop) {
     return out([ageGate(shop)]);
   }
   return out([], t);
-}
-
-// Build the searchable stock from the published catalogue and the OTC allowlist.
-export function otcSubset(catalogue, allowNames) {
-  const allow = new Set(allowNames.map((n) => norm(n)));
-  const used = new Map();
-  const companies = [];
-  const items = [];
-  for (const it of catalogue.items) {
-    if (!allow.has(norm(it[0]))) continue;
-    let ci = -1;
-    if (it[1] >= 0) {
-      const name = catalogue.companies[it[1]];
-      if (!used.has(name)) { used.set(name, companies.length); companies.push(name); }
-      ci = used.get(name);
-    }
-    items.push([it[0], ci, it[2], it[3], it[4]]);
-  }
-  return { asOf: catalogue.asOf, companies, items };
 }
 
 export function makeStock(doc) {

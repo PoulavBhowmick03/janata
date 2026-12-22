@@ -2,37 +2,25 @@
 //
 //   GET  /webhook   Meta's subscription check (hub.verify_token)
 //   POST /webhook   incoming messages (signature checked with the app secret)
-//   cron            refreshes the OTC-only stock list into KV every 30 minutes
+//   /shop           the owner's page: what customers may see, and discounts (ADMIN_KEY)
+//   POST /stock     the shop PC uploads the cleaned stock list (SYNC_KEY)
 //
 // Secrets (set in the Cloudflare dashboard, never in this repo):
-//   WHATSAPP_TOKEN, APP_SECRET, VERIFY_TOKEN, optional ANTHROPIC_API_KEY
-import { decide, answer, cleanQuery, otcSubset, makeStock, adviceReply } from "./bot.js";
-import OTC from "../otc.js";
+//   WHATSAPP_TOKEN, APP_SECRET, VERIFY_TOKEN, ADMIN_KEY, SYNC_KEY,
+//   optional TESTER_NUMBERS and ANTHROPIC_API_KEY
+import { decide, answer, cleanQuery, adviceReply } from "./bot.js";
 import { PRIVACY } from "./privacy.js";
-import { handlePrices, readDecisions } from "./prices.js";
+import { handleShop, shopStub } from "./dashboard.js";
 
-const STOCK_KEY = "otc_stock";
+export { Shop } from "./store.js";
+
 const USER_TTL = 365 * 24 * 3600;
 const seenIds = new Map();
-let stockCache = null;
-let fullCache = null;
 
 // Numbers in the TESTER_NUMBERS secret (comma separated, with country code) search the
-// whole catalogue, for testing. Everyone else only ever gets the OTC list.
+// whole catalogue, for testing. Everyone else only gets what the owner allows.
 export function isTester(env, from) {
   return String(env.TESTER_NUMBERS || "").split(",").map((n) => n.replace(/\D/g, "")).filter(Boolean).includes(from);
-}
-
-async function loadFullStock(env) {
-  if (fullCache && Date.now() - fullCache.at < 5 * 60 * 1000) return fullCache.stock;
-  try {
-    const res = await fetch(env.CATALOGUE_URL);
-    if (!res.ok) throw new Error("catalogue fetch failed: " + res.status);
-    fullCache = { at: Date.now(), stock: makeStock(await res.json()) };
-  } catch (e) {
-    console.error("full stock load failed", e && e.message);
-  }
-  return fullCache ? fullCache.stock : null;
 }
 
 function shopFrom(env) {
@@ -51,14 +39,11 @@ export default {
     if (url.pathname === "/webhook" && request.method === "GET") return verifySubscription(url, env);
     if (url.pathname === "/webhook" && request.method === "POST") return receive(request, env, ctx);
     if (url.pathname === "/privacy") return new Response(PRIVACY, { headers: { "Content-Type": "text/plain; charset=utf-8" } });
-    if (url.pathname === "/prices" || url.pathname.startsWith("/prices/")) {
-      return handlePrices(request, env, ctx, OTC.items, () => refreshStock(env));
+    if (url.pathname === "/stock" || url.pathname === "/shop" || url.pathname.startsWith("/shop/")) {
+      return handleShop(request, env);
     }
     if (url.pathname === "/") return new Response("Janata Pharmacy WhatsApp bot is running.\n");
     return new Response("Not found\n", { status: 404 });
-  },
-  async scheduled(event, env, ctx) {
-    ctx.waitUntil(refreshStock(env));
   },
 };
 
@@ -144,13 +129,14 @@ async function handleMessage(msg, phoneId, env) {
   const result = decide(inbound, user, shop);
   let replies = result.replies;
   if (result.query) {
-    const stock = isTester(env, to) ? await loadFullStock(env) : await loadStock(env);
-    let res = answer([cleanQuery(result.query)], stock, shop, result.query);
+    const tester = isTester(env, to);
+    const ask = (queries) => askShop(env, { queries, original: result.query, tester, shop });
+    let res = await ask([cleanQuery(result.query)]);
     if (res.notFound && env.ANTHROPIC_API_KEY) {
       const names = await extractNames(result.query, env);
       if (names.advice) res = { replies: [adviceReply(shop)] };
       else if (names.products.length) {
-        const again = answer(names.products.map(cleanQuery), stock, shop, result.query);
+        const again = await ask(names.products.map(cleanQuery));
         if (!again.notFound) res = again;
       }
     }
@@ -182,31 +168,17 @@ async function send(env, phoneId, to, m) {
   if (!res.ok) console.error("send failed", res.status, (await res.text()).slice(0, 300));
 }
 
-export async function refreshStock(env) {
-  const res = await fetch(env.CATALOGUE_URL, { headers: { "Cache-Control": "no-cache" } });
-  if (!res.ok) throw new Error("catalogue fetch failed: " + res.status);
-  const catalogue = await res.json();
-  // Anything the owner marked "do not show" on /prices is left out.
-  const decisions = await readDecisions(env);
-  const subset = otcSubset(catalogue, OTC.items.filter((n) => decisions.get(n)?.ok !== false));
-  await env.STATE.put(STOCK_KEY, JSON.stringify(subset));
-  stockCache = { at: Date.now(), stock: makeStock(subset) };
-  return subset;
-}
-
-async function loadStock(env) {
-  if (stockCache && Date.now() - stockCache.at < 5 * 60 * 1000) return stockCache.stock;
+// The search runs inside the shop's Durable Object, next to the stock list and discounts.
+async function askShop(env, question) {
   try {
-    const raw = await env.STATE.get(STOCK_KEY);
-    if (raw) {
-      stockCache = { at: Date.now(), stock: makeStock(JSON.parse(raw)) };
-      return stockCache.stock;
-    }
-    await refreshStock(env);
-    return stockCache.stock;
+    const res = await shopStub(env).fetch("https://shop.internal/reply", {
+      method: "POST", body: JSON.stringify(question),
+    });
+    if (!res.ok) throw new Error("status " + res.status);
+    return await res.json();
   } catch (e) {
-    console.error("stock load failed", e && e.message);
-    return stockCache ? stockCache.stock : null;
+    console.error("stock lookup failed", e && e.message);
+    return answer([], null, question.shop, question.original); // "the stock list is updating"
   }
 }
 
